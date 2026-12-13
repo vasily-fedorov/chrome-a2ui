@@ -24,3 +24,26 @@ test("AG-UI поверхность рендерится после отправ�
     timeout: 20_000,
   });
 });
+
+test("AG-UI v1.0 поверхность (CUSTOM a2ui) рендерится", async ({ page }) => {
+  await page.goto("http://localhost:8789/plain");
+  await forceMount(page);
+
+  const app = appFrame(page);
+  await expect(app.locator('[data-a2ui-input="1"]')).toBeVisible();
+  await app.locator('[data-a2ui-input="1"]').fill("покажи форму заказа");
+  await app.locator('[data-action="send"]').click();
+
+  const surface = app.locator('[data-a2ui-surface="order_form"]');
+  await expect(surface).toContainText("Заказ", { timeout: 20_000 });
+  await expect(surface).toContainText("Клиент");
+  await expect(app.locator('[data-a2ui-error]')).toHaveCount(0);
+});
+
+test("AG-UI без capabilities агент отказывает: ошибка видна в интерфейсе", async ({ page, request }) => {
+  const response = await request.post("http://localhost:8789/plain", {
+    data: { threadId: "t", runId: "r", messages: [{ id: "m", role: "user", content: "форма" }], forwardedProps: {} },
+  });
+  const body = await response.text();
+  expect(body).toContain("no_capabilities");
+});

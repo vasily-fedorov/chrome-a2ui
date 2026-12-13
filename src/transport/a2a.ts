@@ -1,4 +1,6 @@
+import type { RendererCapabilities } from "../a2ui/catalogs";
 import { AppError } from "../errors";
+import { capabilityMetadata } from "./capabilities";
 import { a2aPayloadToMessages, textFromParts } from "./extract";
 import { parseSseStream } from "./sse";
 import type { ActionPayload, InboundEvent, OutgoingInput, Transport } from "./types";
@@ -11,7 +13,7 @@ const FALLBACK_CODES = new Set([-32601, -32600]);
 export interface A2aOptions {
   endpoint: string;
   headers: Record<string, string>;
-  capabilities: Record<string, unknown>;
+  capabilities: RendererCapabilities;
   fetchImpl?: typeof fetch;
 }
 
@@ -24,7 +26,12 @@ type A2aResponse =
 
 export function buildA2aBody(
   input: OutgoingInput,
-  options: { method?: A2aMethod; capabilities: Record<string, unknown>; id?: string; messageId?: string },
+  options: {
+    method?: A2aMethod;
+    capabilities: RendererCapabilities;
+    id?: string;
+    messageId?: string;
+  },
 ): Record<string, unknown> {
   const parts =
     input.kind === "text"
@@ -47,7 +54,7 @@ export function buildA2aBody(
         messageId: options.messageId ?? crypto.randomUUID(),
         role: "user",
         parts,
-        metadata: { a2uiClientCapabilities: options.capabilities },
+        metadata: capabilityMetadata(options.capabilities),
       },
     },
   };

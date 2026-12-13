@@ -25,3 +25,23 @@ export const KNOWN_TYPES: ReadonlySet<string> = new Set(
 );
 
 export const V09_CATALOG_ID = CATALOG_IDS[0]!;
+
+export const V10_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+
+/**
+ * Возможности рендерера по версиям протокола.
+ *
+ * Агент выбирает версию по этому объекту, поэтому в каждой записи перечислены
+ * только каталоги соответствующей версии: смешивать каталоги разных версий
+ * в одной записи нельзя (спека v1.0 требует единую версию в пределах поверхности).
+ */
+export interface RendererCapabilities {
+  "1.0": { supportedCatalogIds: string[] };
+  "v0.9": { supportedCatalogIds: string[] };
+}
+
+export const CAPABILITIES: RendererCapabilities = {
+  "1.0": { supportedCatalogIds: [V10_CATALOG_ID] },
+  "v0.9": { supportedCatalogIds: [V09_CATALOG_ID] },
+};
+

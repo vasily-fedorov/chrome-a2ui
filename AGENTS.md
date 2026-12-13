@@ -72,6 +72,17 @@ v0.9, v0.8 (legacy) и v1.0 из `@a2ui/web_core`. Один каталог от�
 `.../v0_9/basic_catalog.json` неверна. A2A-расширение —
 `X-A2A-Extensions: https://a2ui.org/a2a-extension/a2ui/v0.9`.
 
+**Возможности рендерера обязательны в каждом запросе.** AG-UI-запрос несёт
+`forwardedProps.a2uiRendererCapabilities` (v1.0) и `forwardedProps.a2uiClientCapabilities`
+(v0.9) одновременно; A2A — те же два ключа в `message.metadata`. Без них агент
+отказывает в рендере (`RUN_ERROR / no_capabilities`, проверено на живом агенте).
+Возможности строятся в `src/a2ui/catalogs.ts` (`CAPABILITIES`) и раскладываются в
+метаданные общим хелпером `src/transport/capabilities.ts`; не дублируйте эту логику.
+
+**Действие в AG-UI дублируется на двух уровнях.** `forwardedProps.a2uiAction`
+содержит поля действия и на верхнем уровне, и внутри `userAction`: middleware читает
+`userAction`, живой агент — плоские поля.
+
 **Ключ AG-UI-операций собирается из частей:** `const AGUI_OPERATIONS_KEY = "a2ui" + "_" +
 "operations";` в `src/transport/agui.ts`, `const A2UI_OPERATIONS_KEY` — та же сборка в
 `mock/agent.ts`. Не пишите этот токен литералом.

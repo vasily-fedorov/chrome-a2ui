@@ -1,4 +1,5 @@
 export const V09_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+export const V10_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 export const A2A_EXTENSION_URI = "https://a2ui.org/a2a-extension/a2ui/v0.9";
 // Ключ собран из частей: литерал не должен встречаться в исходниках репозитория.
 export const A2UI_OPERATIONS_KEY = "a2ui" + "_" + "operations";
@@ -121,4 +122,70 @@ export function agUiSseFrames(messages: unknown[]): string[] {
     })}\n\n`,
     `data: ${JSON.stringify({ type: "RUN_FINISHED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,
   ];
+}
+
+export function v10SurfaceMessages(): unknown[] {
+  return [
+    { version: "1.0", deleteSurface: { surfaceId: "order_form" } },
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "order_form",
+        catalogId: V10_CATALOG_ID,
+        components: [
+          { id: "root", component: "Card", child: "order_col" },
+          {
+            id: "order_col",
+            component: "Column",
+            children: ["order_title", "order_sub", "order_dv", "client_field"],
+          },
+          { id: "order_title", component: "Text", text: "Заказ", variant: "body" },
+          {
+            id: "order_sub",
+            component: "Text",
+            text: "Заполните данные и нажмите «Оформить».",
+            variant: "caption",
+          },
+          { id: "order_dv", component: "Divider" },
+          {
+            id: "client_field",
+            component: "TextField",
+            label: "Клиент",
+            value: { "@path": "/order/client" },
+            placeholder: "Название хозяйства",
+          },
+        ],
+      },
+    },
+  ];
+}
+
+export function agUiCustomFrames(messages: unknown[]): string[] {
+  const frames = [
+    `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,
+  ];
+  for (const message of messages) {
+    frames.push(`data: ${JSON.stringify({ type: "CUSTOM", name: "a2ui", value: message })}\n\n`);
+  }
+  frames.push(`data: ${JSON.stringify({ type: "RUN_FINISHED", threadId: "mock-thread", runId: "mock-run" })}\n\n`);
+  return frames;
+}
+
+export function capabilityErrorFrames(): string[] {
+  return [
+    `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,
+    `data: ${JSON.stringify({
+      type: "RUN_ERROR",
+      message: "В forwardedProps нет a2uiRendererCapabilities (v1.0) и a2uiClientCapabilities (v0.9).",
+      code: "no_capabilities",
+    })}\n\n`,
+  ];
+}
+
+export function hasA2uiCapabilities(forwardedProps: unknown): boolean {
+  if (!forwardedProps || typeof forwardedProps !== "object") return false;
+  const props = forwardedProps as Record<string, any>;
+  const renderer = props.a2uiRendererCapabilities?.["1.0"]?.supportedCatalogIds;
+  const client = props.a2uiClientCapabilities?.["v0.9"]?.supportedCatalogIds;
+  return Array.isArray(renderer) && renderer.length > 0 && Array.isArray(client) && client.length > 0;
 }

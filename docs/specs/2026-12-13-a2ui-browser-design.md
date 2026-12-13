@@ -268,9 +268,24 @@ export interface Transport {
   "tools": [],
   "context": [{ "description": "a2ui_supported", "value": "true" }],
   "state": {},
-  "forwardedProps": {}
+  "forwardedProps": {
+    "a2uiRendererCapabilities": {
+      "1.0": { "supportedCatalogIds": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"] }
+    },
+    "a2uiClientCapabilities": {
+      "v0.9": { "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"] }
+    }
+  }
 }
 ```
+
+**Возможности обязательны в каждом ходе.** Проверено на живом агенте
+(`a2ui-demo.tun.memonik.ru`): без них приходит `RUN_ERROR` с кодом
+`no_capabilities` — «нет a2uiRendererCapabilities (v1.0) и a2uiClientCapabilities
+(v0.9)». Отправляются оба ключа, потому что агенты читают тот, который знают:
+v1.0-агент — `a2uiRendererCapabilities`, v0.9-агент — `a2uiClientCapabilities`.
+Спека v1.0 делает возможности областью одного сообщения, поэтому они повторяются
+и в ходе с действием: иначе агент считает, что рендерер не предлагает A2UI.
 
 Запрос действия:
 
@@ -280,12 +295,24 @@ export interface Transport {
   "runId": "<uuid>",
   "messages": [],
   "forwardedProps": {
+    "a2uiRendererCapabilities": { "1.0": { "supportedCatalogIds": ["..."] } },
+    "a2uiClientCapabilities": { "v0.9": { "supportedCatalogIds": ["..."] } },
     "a2uiAction": {
+      "name": "...",
+      "surfaceId": "...",
+      "sourceComponentId": "...",
+      "timestamp": "...",
+      "context": {},
       "userAction": { "name": "...", "surfaceId": "...", "sourceComponentId": "...", "timestamp": "...", "context": {} }
     }
   }
 }
 ```
+
+Поля действия дублируются в `a2uiAction` на двух уровнях намеренно: middleware
+`@ag-ui/a2ui-middleware` читает `a2uiAction.userAction`, а живой A2UI-агент —
+поля верхнего уровня. Проверено: агент `a2ui-demo.tun.memonik.ru` отвечает
+«Заказ принят» только на плоскую форму.
 
 Заголовки: `Content-Type: application/json`, `Accept: text/event-stream`, плюс auth.
 
@@ -295,7 +322,7 @@ export interface Transport {
 |---|---|
 | `RUN_STARTED` | сохранить `threadId` из события |
 | `ACTIVITY_SNAPSHOT` + `activityType === "a2ui-surface"` | `content.a2ui_operations` → `messages` |
-| `CUSTOM` + `name === "a2ui"` | `value` → `messages` (legacy из `tz.md`) |
+| `CUSTOM` + `name === "a2ui"` | `value` → `messages`; так работает живой v1.0-агент (по одному событию на операцию) |
 | `TEXT_MESSAGE_CONTENT` | `delta` → `status` |
 | `RUN_ERROR` | `message` → `error` |
 | `RUN_FINISHED` | завершить генератор |

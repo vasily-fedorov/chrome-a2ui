@@ -2,10 +2,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import {
   actionTurnMessages,
   agentCard,
+  agUiCustomFrames,
   agUiSseFrames,
   a2aSseFrames,
+  capabilityErrorFrames,
   firstTurnMessages,
+  hasA2uiCapabilities,
   unknownComponentMessages,
+  v10SurfaceMessages,
 } from "./agent";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -149,15 +153,22 @@ const server = createServer(async (req, res) => {
       return;
     }
     const body: any = await readBody(req);
+    if (!hasA2uiCapabilities(body?.forwardedProps)) {
+      sse(res, capabilityErrorFrames());
+      return;
+    }
     const action = body?.forwardedProps?.a2uiAction?.userAction;
     if (action) state.actions.push(action);
     const text: string = Array.isArray(body?.messages)
       ? body.messages.map((m: any) => String(m?.content ?? "")).join(" ")
       : "";
-    const wantsUnknown = /таблиц/i.test(text);
+    if (!action && /форм/i.test(text)) {
+      sse(res, agUiCustomFrames(v10SurfaceMessages()));
+      return;
+    }
     const messages = action
       ? actionTurnMessages(action)
-      : wantsUnknown
+      : /таблиц/i.test(text)
         ? unknownComponentMessages()
         : firstTurnMessages();
     sse(res, agUiSseFrames(messages));

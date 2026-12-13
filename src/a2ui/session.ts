@@ -1,5 +1,5 @@
 import { MessageProcessor } from "@a2ui/web_core/v0_9";
-import { CATALOGS, KNOWN_TYPES } from "./catalogs";
+import { CAPABILITIES, CATALOGS, KNOWN_TYPES, type RendererCapabilities } from "./catalogs";
 import { preprocessMessages } from "./fallback";
 import { toAppError } from "../errors";
 import type { ActionPayload } from "../transport/types";
@@ -65,8 +65,8 @@ export class A2uiSession {
     return [...this.processor.getSurfaces().values()];
   }
 
-  capabilities(): Record<string, unknown> {
-    return this.processor.getRendererCapabilities({ versions: ["v0.9"] }) as Record<string, unknown>;
+  capabilities(): RendererCapabilities {
+    return CAPABILITIES;
   }
 
   reset(): void {

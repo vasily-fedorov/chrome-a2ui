@@ -7,6 +7,10 @@ import {
   buildAgUiBody,
 } from "../../src/transport/agui";
 import { createTransport } from "../../src/transport/index";
+import { CAPABILITIES } from "../../src/a2ui/catalogs";
+
+const V09 = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+const V10 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
 const ACTION = {
   name: "pick",
@@ -22,20 +26,25 @@ test("ключ операций и activityType соответствуют пр�
 });
 
 test("buildAgUiBody: текстовый ввод", () => {
-  const body = buildAgUiBody({ kind: "text", text: "привет" }, { threadId: "t1" }) as any;
+  const body = buildAgUiBody({ kind: "text", text: "привет" }, { threadId: "t1", capabilities: CAPABILITIES }) as any;
   expect(body.threadId).toBe("t1");
   expect(body.messages).toHaveLength(1);
   expect(body.messages[0].role).toBe("user");
   expect(body.messages[0].content).toBe("привет");
   expect(body.context).toEqual([{ description: "a2ui_supported", value: "true" }]);
   expect(typeof body.runId).toBe("string");
-  expect(body.forwardedProps).toEqual({});
+  expect(body.forwardedProps.a2uiRendererCapabilities).toEqual({ "1.0": { supportedCatalogIds: [V10] } });
+  expect(body.forwardedProps.a2uiClientCapabilities).toEqual({ "v0.9": { supportedCatalogIds: [V09] } });
 });
 
 test("buildAgUiBody: действие уходит в forwardedProps, messages пуст", () => {
-  const body = buildAgUiBody({ kind: "action", action: ACTION }, { threadId: "t1" }) as any;
+  const body = buildAgUiBody({ kind: "action", action: ACTION }, { threadId: "t1", capabilities: CAPABILITIES }) as any;
   expect(body.messages).toEqual([]);
   expect(body.forwardedProps.a2uiAction.userAction).toEqual(ACTION);
+  expect(body.forwardedProps.a2uiAction.surfaceId).toBe(ACTION.surfaceId);
+  expect(body.forwardedProps.a2uiAction.name).toBe(ACTION.name);
+  expect(body.forwardedProps.a2uiRendererCapabilities).toEqual({ "1.0": { supportedCatalogIds: [V10] } });
+  expect(body.forwardedProps.a2uiClientCapabilities).toEqual({ "v0.9": { supportedCatalogIds: [V09] } });
 });
 
 test("agUiEventToMessages: ACTIVITY_SNAPSHOT с массивом операций", () => {
@@ -93,7 +102,7 @@ test("AgUiTransport запоминает threadId из RUN_STARTED и отдаё
       { type: "RUN_FINISHED" },
     ])) as unknown as typeof fetch;
 
-  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, fetchImpl });
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
   const events: any[] = [];
   for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
 
@@ -107,7 +116,7 @@ test("AgUiTransport запоминает threadId из RUN_STARTED и отдаё
 test("AgUiTransport: RUN_ERROR даёт PROTOCOL", async () => {
   const fetchImpl = (async () =>
     sseResponse([{ type: "RUN_ERROR", message: "сломалось" }])) as unknown as typeof fetch;
-  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, fetchImpl });
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
   const events: any[] = [];
   for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
   expect(events[0].kind).toBe("error");
@@ -116,7 +125,7 @@ test("AgUiTransport: RUN_ERROR даёт PROTOCOL", async () => {
 
 test("AgUiTransport: 401 даёт AUTH_REQUIRED", async () => {
   const fetchImpl = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
-  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, fetchImpl });
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
   const events: any[] = [];
   for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
   expect(events[0].error.code).toBe("AUTH_REQUIRED");
@@ -128,7 +137,7 @@ test("AgUiTransport: не-SSE ответ даёт PROTOCOL", async () => {
       status: 200,
       headers: { "Content-Type": "application/json" },
     })) as unknown as typeof fetch;
-  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, fetchImpl });
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
   const events: any[] = [];
   for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
   expect(events[0].error.code).toBe("PROTOCOL");
@@ -136,8 +145,8 @@ test("AgUiTransport: не-SSE ответ даёт PROTOCOL", async () => {
 
 test("createTransport выбирает реализацию по протоколу", () => {
   const fetchImpl = (async () => new Response("")) as unknown as typeof fetch;
-  const a2a = createTransport({ protocol: "a2a", endpoint: "http://x/a2a", headers: {}, capabilities: {}, fetchImpl });
-  const agui = createTransport({ protocol: "ag-ui", endpoint: "http://x/agui", headers: {}, capabilities: {}, fetchImpl });
+  const a2a = createTransport({ protocol: "a2a", endpoint: "http://x/a2a", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const agui = createTransport({ protocol: "ag-ui", endpoint: "http://x/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
   expect(a2a.protocol).toBe("a2a");
   expect(agui.protocol).toBe("ag-ui");
 });

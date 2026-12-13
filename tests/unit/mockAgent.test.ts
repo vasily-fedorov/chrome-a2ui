@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   A2UI_OPERATIONS_KEY,
+  agUiCustomFrames,
+  capabilityErrorFrames,
+  hasA2uiCapabilities,
+  v10SurfaceMessages,
   actionTurnMessages,
   agentCard,
   agUiSseFrames,
@@ -64,4 +68,43 @@ test("AG-UI SSE-кадры содержат ACTIVITY_SNAPSHOT с операци�
   expect(Array.isArray(snapshots[0].content[A2UI_OPERATIONS_KEY])).toBe(true);
   expect(frames.some((frame) => frame.includes("RUN_STARTED"))).toBe(true);
   expect(frames.some((frame) => frame.includes("RUN_FINISHED"))).toBe(true);
+});
+
+test("v1.0 поверхность: deleteSurface + createSurface с компонентами внутри", () => {
+  const messages = v10SurfaceMessages() as any[];
+  expect(messages[0].version).toBe("1.0");
+  expect(messages[0].deleteSurface.surfaceId).toBe("order_form");
+  expect(messages[1].createSurface.catalogId).toBe(
+    "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  );
+  expect(messages[1].createSurface.components.length).toBeGreaterThan(3);
+});
+
+test("AG-UI CUSTOM кадры: по одному событию на операцию", () => {
+  const frames = agUiCustomFrames(v10SurfaceMessages());
+  const parsed = frames.map((frame) => JSON.parse(frame.slice(6)));
+  const customs = parsed.filter((event) => event.type === "CUSTOM");
+  expect(customs).toHaveLength(2);
+  expect(customs.every((event) => event.name === "a2ui")).toBe(true);
+  expect(parsed[0].type).toBe("RUN_STARTED");
+  expect(parsed.at(-1).type).toBe("RUN_FINISHED");
+});
+
+test("hasA2uiCapabilities требует оба ключа с непустыми каталогами", () => {
+  expect(hasA2uiCapabilities(undefined)).toBe(false);
+  expect(hasA2uiCapabilities({})).toBe(false);
+  expect(
+    hasA2uiCapabilities({ a2uiRendererCapabilities: { "1.0": { supportedCatalogIds: ["x"] } } }),
+  ).toBe(false);
+  expect(
+    hasA2uiCapabilities({
+      a2uiRendererCapabilities: { "1.0": { supportedCatalogIds: ["x"] } },
+      a2uiClientCapabilities: { "v0.9": { supportedCatalogIds: ["y"] } },
+    }),
+  ).toBe(true);
+});
+
+test("кадры ошибки отсутствия capabilities содержат RUN_ERROR", () => {
+  const frames = capabilityErrorFrames();
+  expect(frames.some((frame) => frame.includes('"no_capabilities"'))).toBe(true);
 });

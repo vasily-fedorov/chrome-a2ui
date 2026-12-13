@@ -1,4 +1,6 @@
+import type { RendererCapabilities } from "../a2ui/catalogs";
 import { AppError } from "../errors";
+import { capabilityMetadata } from "./capabilities";
 import { parseSseStream } from "./sse";
 import type { InboundEvent, OutgoingInput, Transport } from "./types";
 
@@ -10,13 +12,19 @@ export const A2UI_ACTIVITY_TYPE = "a2ui-surface";
 export interface AgUiOptions {
   endpoint: string;
   headers: Record<string, string>;
+  capabilities: RendererCapabilities;
   threadId?: string;
   fetchImpl?: typeof fetch;
 }
 
 export function buildAgUiBody(
   input: OutgoingInput,
-  options: { threadId: string; runId?: string; messageId?: string },
+  options: {
+    threadId: string;
+    capabilities: RendererCapabilities;
+    runId?: string;
+    messageId?: string;
+  },
 ): Record<string, unknown> {
   const base = {
     threadId: options.threadId,
@@ -30,11 +38,18 @@ export function buildAgUiBody(
     return {
       ...base,
       messages: [{ id: options.messageId ?? crypto.randomUUID(), role: "user", content: input.text }],
-      forwardedProps: {},
+      forwardedProps: capabilityMetadata(options.capabilities),
     };
   }
 
-  return { ...base, messages: [], forwardedProps: { a2uiAction: { userAction: input.action } } };
+  return {
+    ...base,
+    messages: [],
+    forwardedProps: {
+      ...capabilityMetadata(options.capabilities),
+      a2uiAction: { ...input.action, userAction: input.action },
+    },
+  };
 }
 
 export function agUiEventToMessages(event: unknown): unknown[] {
@@ -75,7 +90,10 @@ export class AgUiTransport implements Transport {
   }
 
   async *send(input: OutgoingInput): AsyncGenerator<InboundEvent> {
-    const body = buildAgUiBody(input, { threadId: this.threadId });
+    const body = buildAgUiBody(input, {
+      threadId: this.threadId,
+      capabilities: this.options.capabilities,
+    });
 
     let response: Response;
     try {

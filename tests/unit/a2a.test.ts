@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { A2A_EXTENSION_URI, A2aTransport, buildA2aBody } from "../../src/transport/a2a";
 import { a2aPayloadToMessages, partsToMessages } from "../../src/transport/extract";
 
-const CAPS = {
-  "v0.9": { supportedCatalogIds: ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"] },
-};
+import { CAPABILITIES } from "../../src/a2ui/catalogs";
+
+const CAPS = CAPABILITIES;
+const V09 = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+const V10 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const ACTION = {
   name: "submit",
   surfaceId: "s1",
@@ -19,7 +21,12 @@ test("buildA2aBody: текст — TextPart + capabilities в metadata", () => {
   expect(body.method).toBe("message/stream");
   expect(body.params.message.role).toBe("user");
   expect(body.params.message.parts).toEqual([{ kind: "text", text: "привет" }]);
-  expect(body.params.message.metadata.a2uiClientCapabilities).toEqual(CAPS);
+  expect(body.params.message.metadata.a2uiRendererCapabilities).toEqual({
+    "1.0": { supportedCatalogIds: [V10] },
+  });
+  expect(body.params.message.metadata.a2uiClientCapabilities).toEqual({
+    "v0.9": { supportedCatalogIds: [V09] },
+  });
   expect(typeof body.params.message.messageId).toBe("string");
 });
 
