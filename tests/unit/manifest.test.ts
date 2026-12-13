@@ -18,3 +18,12 @@ test("manifest: background — module service worker", () => {
   expect(manifest.background.service_worker).toBe("background.js");
   expect(manifest.background.type).toBe("module");
 });
+
+test("manifest: у action есть default_icon, совпадающий с icons", () => {
+  const defaultIcon = manifest.action.default_icon;
+  expect(defaultIcon).toBeDefined();
+  expect(defaultIcon["16"]).toBe("icons/16.png");
+  for (const size of ["16", "32", "48", "128"] as const) {
+    expect(defaultIcon[size]).toBe(manifest.icons[size]);
+  }
+});
