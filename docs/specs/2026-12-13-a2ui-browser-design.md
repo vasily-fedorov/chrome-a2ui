@@ -380,9 +380,15 @@ new MessageProcessor<ReactCatalogComponent>(
 - Markdown: `MarkdownContext.Provider` с функцией `renderMarkdown` из
   `@a2ui/markdown-it` (проверено: `renderMarkdown` экспортируется, `MarkdownContext` —
   React-контекст; `A2uiSurface` читает его при рендере `Text`).
-- Тема: `injectBasicCatalogStyles(shadowRoot)`; CSS-переменные basic catalog
-  переопределяются под палитру shadcn в `styles.css` (секция `:host`).
-- Тёмная тема: `prefers-color-scheme` внутри Shadow DOM, без настройки в UI v1.
+- Тема: дефолтный stylesheet basic catalog адресует переменные через `:where(:root)`,
+  а внутри Shadow DOM селектор `:root` не совпадает ни с одним элементом. Поэтому
+  `injectBasicCatalogStyles(shadowRoot)` сам по себе тему не даёт: переменные
+  `--a2ui-*` (38 штук: цвета `--a2ui-color-*`, отступы `--a2ui-spacing-*`, шрифты
+  `--a2ui-font-*`, `--a2ui-border*`, `--a2ui-grid-base`) объявляются в `styles.css`
+  на `:host`, со значениями, замапленными на палитру shadcn.
+- Тёмная тема: `:host` объявляет `color-scheme: light dark` и использует `light-dark()`
+  для пар значений, как это делает сама библиотека; классы `.a2ui-dark`/`.a2ui-light`
+  на корне приложения форсируют вариант. Отдельной настройки в UI v1 нет.
 
 ## 6. UI-оболочка
 
@@ -527,7 +533,12 @@ Chrome допустим `headless: true` (проверяется на шаге 1
   (эндпоинт карточки или текущий URL), не к сторонним ресурсам.
 - `eval` и динамическое исполнение строк не используются (нулевой CSP-риск).
 - Токены — открытым текстом в `storage.local` (см. §7); в логах и ошибках не фигурируют.
-- Внешние ссылки из `openUrl` открываются через `chrome.tabs.create`, а не `window.open`.
+- `openUrl` реализован внутри web_core (`createOpenUrlImplementation` → `window.open`),
+  поэтому перехватить его расширением нельзя. Проверено: библиотека сама ограничивает
+  схемы `https:`, `http:`, `mailto:`, `tel:` и передаёт `noopener,noreferrer`,
+  остальные схемы бросают `A2uiExpressionError`. Открытие происходит в новой вкладке
+  без `opener`; дополнительных мер v1 не требует. Если агент пришлёт `javascript:`
+  или `data:`, сработает встроенная проверка библиотеки.
 
 ## 11. Риски и проверки первого шага
 
