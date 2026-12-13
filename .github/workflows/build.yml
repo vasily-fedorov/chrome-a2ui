@@ -1,0 +1,93 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit tests
+        run: bun run test
+
+      - name: Build dist
+        run: bun run build
+
+      - name: Verify extension bundle
+        run: |
+          for file in manifest.json app.html content.js background.js; do
+            test -f "dist/$file" || { echo "missing dist/$file"; exit 1; }
+          done
+          test -d dist/assets || { echo "missing dist/assets"; exit 1; }
+          test -d dist/icons || { echo "missing dist/icons"; exit 1; }
+          ls -la dist
+
+      - name: Pack archive
+        id: pack
+        run: |
+          version=$(jq -r .version package.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p out
+          (cd dist && zip -qr "../out/a2ui-browser-$version.zip" .)
+          cp "out/a2ui-browser-$version.zip" out/a2ui-browser.zip
+          unzip -l out/a2ui-browser.zip | head -20
+          ls -lh out
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: a2ui-browser-extension
+          path: dist
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish tag release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "out/a2ui-browser-${{ steps.pack.outputs.version }}.zip" \
+            out/a2ui-browser.zip \
+            --title "A2UI Browser Viewer ${GITHUB_REF_NAME}" \
+            --generate-notes
+
+      - name: Publish rolling build
+        if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-build --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest-build \
+            "out/a2ui-browser-${{ steps.pack.outputs.version }}.zip" \
+            out/a2ui-browser.zip \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Latest build from master"
