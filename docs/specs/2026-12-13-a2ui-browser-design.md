@@ -113,6 +113,10 @@
    Если есть сохранённая конфигурация — монтировать с её протоколом сразу.
 2. Прочитать memo из `chrome.storage.session` по ключу `a2ui.probe.<origin>`.
    Свежая запись (TTL 5 минут) определяет исход без сетевого запроса.
+   `storage.session` по умолчанию недоступен из content script, поэтому service worker
+   при старте вызывает `chrome.storage.session.setAccessLevel({accessLevel:
+   "TRUSTED_AND_UNTRUSTED_CONTEXTS"})`; если вызов не удался, детектор работает без
+   memo и просто делает сетевой запрос (деградация, не отказ).
 3. `GET {origin}/.well-known/agent-card.json`, при 404 — `{origin}/.well-known/agent.json`:
    - `200` + валидная карточка (`name: string` и (`url: string` или `capabilities: object`))
      → монтировать в режиме **A2A**, карточка передаётся в сессию;
