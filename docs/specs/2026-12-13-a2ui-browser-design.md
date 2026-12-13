@@ -362,7 +362,10 @@ new MessageProcessor<ReactCatalogComponent>(
 - Препроцессор `src/a2ui/fallback.ts` работает с плоским форматом (v0.9/1.0):
   `{id, component: "<Тип>", ...props}`. Для legacy v0.8
   (`{id, component: {Тип: {...props}}}`) тип извлекается из единственного ключа
-  вложенного объекта, а сгенерированное поддерево пишется в v0.8-форме.
+  вложенного объекта, а сгенерированное поддерево пишется в v0.8-форме:
+  `{id, component: {Card: {child: "<id>__inner"}}}`. Проверено: в v0.8 списки детей
+  задаются объектом `children: {explicitList: [...]}` (массив отвергается), а текст —
+  `text: {literalString: "..."}`; в v1.0 — плоские `children: [...]` и `text: "..."`.
 - Препроцессор применяется к `updateComponents.components[]` и к `createSurface.components`
   (v1.0 присылает компоненты прямо в `createSurface`).
 - Каждая поверхность обёрнута в React ErrorBoundary: ошибка рендера одной поверхности
