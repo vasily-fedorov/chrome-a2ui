@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+:host {
+  color-scheme: light dark;
+  --a2ui-color-primary: light-dark(#0f172a, #f8fafc);
+  --a2ui-color-on-primary: light-dark(#f8fafc, #0f172a);
+  --a2ui-color-background: light-dark(#ffffff, #0b0f19);
+  --a2ui-color-on-background: light-dark(#0f172a, #e2e8f0);
+  --a2ui-color-surface: light-dark(#f8fafc, #111827);
+  --a2ui-color-on-surface: light-dark(#0f172a, #e2e8f0);
+  --a2ui-color-border: light-dark(#e2e8f0, #1f2937);
+  --a2ui-border-radius: 0.5rem;
+  --a2ui-border-width: 1px;
+  --a2ui-font-size-m: 14px;
+  --a2ui-spacing-m: 16px;
+}
