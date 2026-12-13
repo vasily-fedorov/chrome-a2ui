@@ -1,0 +1,55 @@
+import React from "react";
+
+export interface CanvasProps {
+  surfaceIds: string[];
+  error?: { code: string; message: string };
+  status: string;
+  children: (surfaceId: string) => React.ReactNode;
+  onDismissError(): void;
+}
+
+export function Canvas({
+  surfaceIds,
+  error,
+  status,
+  children,
+  onDismissError,
+}: CanvasProps): React.ReactElement {
+  return React.createElement(
+    "main",
+    { className: "flex-1 overflow-auto px-4 py-3", "data-a2ui-canvas": "1" },
+    error
+      ? React.createElement(
+          "div",
+          {
+            role: "alert",
+            "data-a2ui-error": error.code,
+            className:
+              "mb-3 flex items-start gap-2 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-800",
+          },
+          React.createElement("span", { className: "flex-1" }, `${error.code}: ${error.message}`),
+          React.createElement(
+            "button",
+            { type: "button", onClick: onDismissError, className: "text-xs underline" },
+            "скрыть",
+          ),
+        )
+      : null,
+    status
+      ? React.createElement("div", { className: "mb-2 text-xs opacity-60", "data-a2ui-status": "1" }, status)
+      : null,
+    surfaceIds.length === 0
+      ? React.createElement(
+          "p",
+          { className: "mt-8 text-center text-sm opacity-60" },
+          "Отправьте сообщение, чтобы агент отрисовал интерфейс.",
+        )
+      : surfaceIds.map((id) =>
+          React.createElement(
+            "section",
+            { key: id, "data-a2ui-surface": id, className: "mb-4" },
+            children(id),
+          ),
+        ),
+  );
+}
