@@ -16,6 +16,7 @@ bun run test         # unit-тесты: bun test tests/unit
 bun run test:e2e     # Playwright с загруженным расширением
 bun run typecheck    # tsc --noEmit
 bun run mock         # мок-агент на http://localhost:8787
+bun run pack         # build + out/a2ui-browser.zip (для загрузки в Chrome)
 ```
 
 Первый запуск e2e требует браузера: `bunx playwright install chromium`.

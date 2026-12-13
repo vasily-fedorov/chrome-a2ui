@@ -8,7 +8,8 @@
     "test": "bun test tests/unit",
     "test:e2e": "playwright test",
     "mock": "bun run mock/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pack": "bun run build && rm -rf out && mkdir -p out && cd dist && zip -qr ../out/a2ui-browser.zip . && cd .. && ls -lh out"
   },
   "dependencies": {
     "@a2ui/markdown-it": "0.2.6",

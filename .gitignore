@@ -4,3 +4,6 @@ test-results/
 playwright-report/
 .omo/
 *.log
+
+# архивы, собранные локально через `bun run pack`
+out/

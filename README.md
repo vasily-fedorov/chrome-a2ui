@@ -29,6 +29,31 @@ bun run build
 
 `dist/` — готовое распакованное расширение.
 
+## Готовый архив из CI
+
+GitHub Actions собирает расширение автоматически (`.github/workflows/build.yml`)
+на каждый push в `master`, на pull request и по кнопке `Run workflow`.
+
+Скачать готовое расширение:
+
+- **последняя сборка из master** — в разделе
+  [Releases](https://github.com/vasily-fedorov/chrome-a2ui/releases): тег `latest-build`,
+  файл `a2ui-browser.zip` (прямая ссылка
+  `https://github.com/vasily-fedorov/chrome-a2ui/releases/download/latest-build/a2ui-browser.zip`);
+- **релиз по версии** — при пуше тега `v*` создаётся обычный релиз с архивами
+  `a2ui-browser-<версия>.zip` и `a2ui-browser.zip`;
+- **каждый отдельный прогон** — вкладка Actions → нужный run → блок `Artifacts`,
+  артефакт `a2ui-browser-extension` (хранится 30 дней).
+
+Архив содержит `manifest.json` в корне, поэтому после распаковки папку можно
+сразу загрузить в `chrome://extensions` без пересборки.
+
+Собрать такой же архив локально:
+
+```bash
+bun run pack      # build + out/a2ui-browser.zip
+```
+
 ## Загрузка в Chrome
 
 1. `chrome://extensions` → включить «Режим разработчика».
