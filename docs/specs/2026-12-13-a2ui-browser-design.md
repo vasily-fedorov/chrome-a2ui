@@ -15,7 +15,7 @@
 
 - автодетект агента по agent card и по прямому JSON-документу;
 - ручной запуск по клику на иконку (по умолчанию AG-UI);
-- монтирование в Shadow DOM с заменой `document.body`;
+- монтирование с заменой `document.body` (iframe документа расширения, см. §3.4);
 - транспорт A2A (JSON-RPC + SSE) и AG-UI (SSE);
 - официальный A2UI basic catalog (v0.9) целиком, включая 14 функций;
 - авторизация None / Bearer / API Key с запросом при 401/403;
@@ -42,6 +42,9 @@
 | `vite` | `^8.4.2` | сборка (Node >= 20.19) |
 | `@types/chrome` | `^0.3.10` | типы API Chrome |
 | `@playwright/test` | `^1.66.0` | e2e |
+
+Сборка даёт три бандла: `assets/app-*.js` + `assets/app-*.css` (iframe-приложение),
+`content.js` (детектор и монтирование, ~7 КБ) и `background.js` (service worker).
 
 Ключевые факты протокола:
 
@@ -76,8 +79,12 @@
   `renderMarkdown` из `@a2ui/markdown-it`.
 - **Content script и сеть**: content script подчиняется same-origin policy; cross-origin
   запрос остаётся cross-origin даже при `host_permissions`. В изолированном мире
-  действует CSP расширения, CSP страницы — только для `world: "MAIN"`.
-  Поэтому same-origin трафик идёт из content script, cross-origin — через SW.
+  действует CSP расширения, CSP страницы — только для `world: "MAIN"`
+  (проверено по developer.chrome.com).
+- **`customElements` в изолированном мире — `null`** (проверено на живом Chrome).
+  Следствие: `@a2ui/react` и универсальный (Lit) каталог внутри content script
+  не рендерятся; интерфейс выносится в iframe страницы расширения, где
+  `customElements` доступен, а сеть — без CORS-ограничений (`host_permissions`).
 
 ## 3. Архитектура
 
@@ -98,11 +105,11 @@
 страница агента
   └─ content.tsx
        ├─ detector ──────────────► chrome.storage (session: memo, local: настройки)
-       ├─ mount (Shadow DOM, замена body)
+       ├─ mount (iframe app.html, замена body)
        └─ <App/>
             ├─ Transport (a2a | ag-ui) ──► fetch/SSE (same-origin) | SW-прокси (cross-origin)
             ├─ A2uiSession: MessageProcessor + SurfaceGroupModel + basicCatalog
-            └─ <A2uiSurface/> на каждую поверхность
+            └─ <A2uiSurface/> на каждую поверхность (внутри iframe)
 ```
 
 ### 3.3 Детектор
@@ -140,31 +147,39 @@ TTL 5 минут означает, что агент, развёрнутый п�
 
 ### 3.4 Монтирование
 
-- Хост: `document.createElement("div")`, `id = "a2ui-viewer-root"`.
-- `document.body.replaceChildren(host)` (замена страницы, как в `tz.md` §2.3).
-- `host.attachShadow({mode: "open"})`; внутрь добавляется `<style>` с собранным CSS
-  (Tailwind + тема basic catalog) и корень React (`createRoot`).
-- Повторное монтирование запрещено: если хост уже существует, вызов игнорируется
-  (кроме явного reset из UI).
-- Стили basic catalog: `injectBasicCatalogStyles(shadowRoot)` (сигнатура принимает
-  `Document | ShadowRoot`).
+> **Изменение против `tz.md` §2.3 (2026-12-13).** В изолированном мире content script
+> Chrome отдаёт `customElements === null`, а `@a2ui/react` создаёт кастомный элемент
+> на каждый узел поверхности (`registerUniversalElement` → `customElements.get`).
+> Проверено на живом Chrome: рендер падает с `Cannot read properties of null
+> (reading 'get')`. Поэтому интерфейс живёт не в Shadow DOM, а в iframe страницы
+> расширения. Замена `document.body`, сохранение URL, F5 и закладок — как требует ТЗ.
+
+- Content script заменяет `document.body` на полноэкранный `iframe#a2ui-viewer-frame`
+  (`position: fixed; inset: 0; width/height: 100%; border: 0; z-index: 2147483647`),
+  `documentElement` получает `overflow: hidden`.
+- `src` фрейма: `chrome.runtime.getURL("app.html?origin=…&href=…&endpoint=…&protocol=…")`.
+  `app.html` объявлен в `web_accessible_resources`.
+- Внутри iframe — обычный документ расширения: `customElements` доступен, официальный
+  `basicCatalog` из `@a2ui/web_core` рендерится без ограничений, `chrome.storage`
+  и `fetch` работают напрямую (включая cross-origin агентов за счёт `host_permissions`).
+- Стили изолированы документом iframe, CSS страницы на интерфейс не влияет.
+- Повторное монтирование запрещено: если фрейм уже есть, вызов игнорируется.
 - `document.title` не меняется; история браузера не затрагивается.
 
 ### 3.5 Service worker
 
-Обязанности ровно две:
+Обязанности:
 
 1. `chrome.action.onClicked` → `chrome.tabs.sendMessage(tabId, {type: "FORCE_MOUNT"})`.
    Если content script не отвечает (страница загружена до установки расширения),
    повтор через `chrome.scripting` не используется — вкладку нужно перезагрузить
-   (сообщение об этом показывается бейджем).
-2. `chrome.runtime.onMessage` с `{type: "PROXY_FETCH", requestId, url, init}` —
-   cross-origin запрос для `agentCard.url`, если он отличается от origin страницы.
-   SW ведёт в памяти allowlist: `tabId -> Set<origin>`, куда попадают origin'ы карточек,
-   полученных этим tab. Прокси отказывает, если запрошенный origin не в allowlist,
-   а также для не-http(s) схем. Стриминг прокси не поддерживает: SSE всегда идёт
-   из content script (то есть агент обязан быть same-origin для потокового режима;
-   cross-origin агент обслуживается только нестримовым `message/send`).
+   (сообщение показывается бейджем).
+2. `chrome.storage.session.setAccessLevel({accessLevel:
+   "TRUSTED_AND_UNTRUSTED_CONTEXTS"})` при старте/установке, чтобы content script
+   читал memo детекта.
+
+Сетевого прокси в SW нет: iframe страницы расширения обращается к агенту сам
+(`host_permissions`), поэтому CORS и SSE для cross-origin агентов решаются без прокси.
 
 ## 4. Транспорт
 
@@ -380,19 +395,18 @@ new MessageProcessor<ReactCatalogComponent>(
 - Markdown: `MarkdownContext.Provider` с функцией `renderMarkdown` из
   `@a2ui/markdown-it` (проверено: `renderMarkdown` экспортируется, `MarkdownContext` —
   React-контекст; `A2uiSurface` читает его при рендере `Text`).
-- Тема: дефолтный stylesheet basic catalog адресует переменные через `:where(:root)`,
-  а внутри Shadow DOM селектор `:root` не совпадает ни с одним элементом. Поэтому
-  `injectBasicCatalogStyles(shadowRoot)` сам по себе тему не даёт: переменные
-  `--a2ui-*` (38 штук: цвета `--a2ui-color-*`, отступы `--a2ui-spacing-*`, шрифты
-  `--a2ui-font-*`, `--a2ui-border*`, `--a2ui-grid-base`) объявляются в `styles.css`
-  на `:host`, со значениями, замапленными на палитру shadcn.
-- Тёмная тема: `:host` объявляет `color-scheme: light dark` и использует `light-dark()`
-  для пар значений, как это делает сама библиотека; классы `.a2ui-dark`/`.a2ui-light`
-  на корне приложения форсируют вариант. Отдельной настройки в UI v1 нет.
+- Тема: интерфейс живёт в обычном документе (`app.html`), поэтому дефолтный
+  stylesheet basic catalog, адресующий переменные через `:where(:root)`, применяется
+  штатно: `injectBasicCatalogStyles()` вызывается один раз при старте приложения.
+  Переменные `--a2ui-*` (38 штук: цвета `--a2ui-color-*`, отступы `--a2ui-spacing-*`,
+  шрифты `--a2ui-font-*`, `--a2ui-border*`, `--a2ui-grid-base`) переопределяются в
+  `src/styles.css` на `:root` под палитру shadcn.
+- Тёмная тема: `:root` объявляет `color-scheme: light dark`, значения задаются через
+  `light-dark()`, как в самой библиотеке. Отдельной настройки в UI v1 нет.
 
 ## 6. UI-оболочка
 
-Один React-корень внутри Shadow DOM:
+Один React-корень в документе `app.html` (внутри iframe):
 
 - **Header**: имя агента (из карточки), URL эндпоинта, переключатель `A2A | AG-UI`,
   кнопка «Auth» с индикатором (задан/не задан), кнопка «Сброс», индикатор стрима.
@@ -405,8 +419,10 @@ new MessageProcessor<ReactCatalogComponent>(
   повтор последнего запроса.
 - Переключение протокола пересоздаёт транспорт и сессию, сохраняет выбор в настройки origin.
 
-Компоненты shadcn/ui копируются в `src/components/ui/` (Button, Input, Textarea,
-Dialog, Select, Card, Badge, Switch). Tailwind-классы и CSS-переменные — внутри Shadow Root.
+Примитивы оболочки лежат в `src/components/ui/` (Button, Input, Textarea, Dialog,
+Badge) и повторяют стиль shadcn/ui на Tailwind: карточки A2UI приходят из
+официального каталога, поэтому переписывать его компоненты не требуется.
+Tailwind-классы и CSS-переменные живут в документе iframe и не конфликтуют со страницей.
 
 ## 7. Хранилище и авторизация
 
@@ -432,20 +448,24 @@ interface OriginConfig {
 
 ## 8. Сборка и упаковка
 
+- `vite.app.config.ts`: вход `app.html`, `base: "./"`, выход `dist/app.html` +
+  `dist/assets/app-*.js` и `app-*.css` (Tailwind). Это документ, который грузится в iframe.
 - `vite.content.config.ts`: один вход `src/content.tsx`, `format: "iife"`,
-  `inlineDynamicImports: true`, `cssCodeSplit: false`, выход `dist/content.js`.
-  CSS импортируется как строка: `import css from "./styles.css?inline"`.
+  выход `dist/content.js`. Бандл крошечный (~7 КБ): React и A2UI в него не попадают.
 - `vite.background.config.ts`: вход `src/background.ts`, `format: "es"`,
   выход `dist/background.js`.
+- В content script нет объекта `process`, поэтому в конфиге задано
+  `define: {"process.env.NODE_ENV": "\"production\""}`. Без этого бандл падает
+  с `process is not defined` (проверено).
 - `public/manifest.json` и `public/icons/*.png` копируются в `dist/` (Vite `publicDir`).
-- Обе конфигурации собирают в один и тот же `dist/`, поэтому обе обязаны иметь
-  `emptyOutDir: false`; очистка каталога выполняется один раз до первой сборки
-  (`rm -rf dist` в скрипте `build`). Иначе вторая сборка удалит `content.js`.
-- `styles.css`: `@import "tailwindcss"`, `@theme inline` для токенов shadcn,
-  переменные объявлены на `:host`, `:root`-селекторы Tailwind-пресета переопределяются
-  на `:host` (проверяется на шаге 1).
-- Скрипты: `build` — обе сборки последовательно; `dev` — обе в watch; `test` — `bun test`;
-  `test:e2e` — `playwright test`; `mock` — `bun run mock/server.ts`.
+  `app.html` и `assets/*` объявлены в `web_accessible_resources`, иначе страница
+  не может загрузить их в iframe.
+- Все три конфигурации собирают в один и тот же `dist/`, поэтому у каждой
+  `emptyOutDir: false`; очистка выполняется один раз до первой сборки
+  (`rm -rf dist` в скрипте `build`).
+- Скрипты: `build` — три сборки последовательно; `test` — `bun test tests/unit`;
+  `test:e2e` — `playwright test`; `mock` — `bun run mock/server.ts`;
+  `typecheck` — `tsc --noEmit`.
 - Пакетный менеджер — bun (1.3.x), lockfile `bun.lock` коммитится.
 
 ## 9. Тестирование
@@ -454,8 +474,8 @@ interface OriginConfig {
 
 Unit-тесты проверяют **состояние процессора и чистые функции**, а не отрендеренный HTML:
 `A2uiSurface` требует клиентского React-рендера и в happy-dom падает на манипуляциях
-с DOM (`removeChild`, custom elements) — это проверено пробным прогоном, поэтому
-HTML-проверки вынесены в e2e, где работает настоящий Chrome.
+с DOM (`removeChild`, custom elements) — проверено пробным прогоном. HTML-проверки
+вынесены в e2e, где работает настоящий Chrome. Всего 95 unit-тестов в 12 файлах.
 
 1. `sse.test.ts`: разрывы чанков внутри строки, CRLF, многострочный `data:`,
    комментарии, `[DONE]`, битый JSON, abort.
@@ -487,48 +507,66 @@ HTML-проверки вынесены в e2e, где работает наст�
 
 | маршрут | поведение |
 |---|---|
-| `GET /page` | HTML-страница-заглушка |
-| `GET /.well-known/agent-card.json` | карточка с `url: http://localhost:8787/a2a`, расширением v0.9 |
-| `POST /a2a` | JSON-RPC: `message/stream` → SSE `status-update` с DataPart (createSurface, updateComponents с Text/Button), затем `updateDataModel`; `message/send` → одиночный JSON; `?auth=1` без `Authorization` → 401 |
-| `POST /agui` | SSE: `RUN_STARTED`, `ACTIVITY_SNAPSHOT` (`a2ui-surface`), `TEXT_MESSAGE_CONTENT`, `RUN_FINISHED`; на `forwardedProps.a2uiAction` — новый `ACTIVITY_SNAPSHOT` |
+Три экземпляра: 8787 (карточка есть), 8788 (`AUTH_REQUIRED=1`, карточка за 401),
+8789 (`NO_CARD=1`, обычная страница для ручного запуска).
+
+| маршрут | поведение |
+|---|---|
+| `GET /page`, `GET /plain` | HTML-страница-заглушка |
+| `GET /.well-known/agent-card.json` | карточка с `url: http://localhost:<port>/a2a` и расширением v0.9; при `AUTH_REQUIRED` без `Authorization` → 401; при `NO_CARD` → 404 |
+| `POST /a2a` | JSON-RPC: `message/stream` → SSE `status-update` с DataPart; `message/send` → одиночный JSON; без токена при `AUTH_REQUIRED` → 401 |
+| `POST /agui` | SSE: `RUN_STARTED`, `ACTIVITY_SNAPSHOT` (`a2ui-surface`), `TEXT_MESSAGE_CONTENT`, `RUN_FINISHED`; на `forwardedProps.a2uiAction` — новый `ACTIVITY_SNAPSHOT`; при `NO_CARD` тот же обработчик висит на `POST /plain` |
+| `POST /plain` (только `NO_CARD`) | AG-UI-эндпоинт для ручного запуска; текст со словом «таблиц» отдаёт неизвестный компонент |
 | `GET /json` | статический A2UI JSON (для детекта JSON-документа) |
-| `GET /plain` | страница без карточки (для ручного запуска) |
 | `GET /state` | счётчики полученных действий и последнее действие (для e2e) |
 
 ### 9.3 E2E (`@playwright/test`)
 
 Запуск: persistent context с `--disable-extensions-except=dist --load-extension=dist`,
-`channel: "chromium"` (или `executablePath` `/usr/bin/google-chrome`).
-На headless-станции — через `xvfb-run`; при поддержке новых headless-режимов
-Chrome допустим `headless: true` (проверяется на шаге 1).
+`channel: "chromium"`, `headless: true` (новый headless-режим поддерживает расширения;
+требуется `bunx playwright install chromium`). Каждый тест получает свежий профиль
+(`mkdtemp`), иначе storage и memo детекта перетекают между тестами. Интерфейс внутри
+iframe, поэтому locators идут через `page.frameLocator("#a2ui-viewer-frame")`; для
+ручного запуска есть хелпер `forceMount(page)`, дергающий `FORCE_MOUNT` через
+service worker.
 
-Сценарии:
+Сценарии (10 тестов, все проходят):
 
-1. `GET /page` → карточка найдена → Shadow Root смонтирован, виден агентский `Text`,
-   шапка показывает имя агента и режим A2A.
-2. `?auth=1` → 401 → `AuthModal` открыт → ввод Bearer → сохранение → повтор →
-   контент отрендерен; после reload страница монтируется без модалки.
-3. `GET /json` → автодетект JSON-документа → UI смонтирован.
-4. `GET /plain` → SW-сообщение `FORCE_MOUNT` (эмуляция клика через
-   `context.serviceWorkers()[0].evaluate`) → UI в режиме AG-UI.
-5. Клик по `Button` в поверхности → мок зафиксировал действие (`/state`), UI обновился.
-6. Неизвестный компонент в ответе агента → карточка-заглушка с именем типа и
-   JSON в блоке кода (фоллбэк из базовых компонентов, §5.2).
+1. `GET /page` → карточка найдена → iframe смонтирован, шапка показывает имя агента,
+   после отправки сообщения видна поверхность `main` с текстом агента.
+2. URL и F5: адрес остаётся `http://localhost:8787/page`, после перезагрузки
+   интерфейс монтируется снова.
+3. `GET /json` → автодетект JSON-документа → интерфейс смонтирован.
+4. `GET /plain` (8789, без карточки) → автодетект не монтирует, страница цела.
+5. 401 (8788) → `AuthModal` открыт → Bearer + токен → сохранение → интерфейс
+   перезапускается с авторизацией и показывает имя агента.
+6. После повтора сценария 5 и перезагрузки модалка не появляется, диалог работает.
+7. `FORCE_MOUNT` на странице без карточки → UI в режиме AG-UI (кнопка `ag-ui`
+   `aria-pressed="true"`).
+8. AG-UI: отправка сообщения → поверхность с ответом агента.
+9. Клик по `Button` в поверхности → мок зафиксировал действие `submit` в `/state`,
+   UI показал подтверждение.
+10. Неизвестный компонент (`DataTable`) → карточка-заглушка с именем типа и JSON
+    в блоке кода (фоллбэк из базовых компонентов, §5.2).
 
 ### 9.4 Приёмочные критерии
 
 - `bun run build` даёт загружаемый `dist` (расширение грузится без ошибок).
-- Все unit-тесты проходят одним прогоном `bun test`.
+- Все unit-тесты проходят одним прогоном `bun run test` (95 тестов).
 - Все e2e-сценарии §9.3 проходят на мок-агенте.
 - Автодетект, 401-флоу, мемоизация детекта, ручной запуск, оба протокола,
-  действия, фоллбэк — подтверждены e2e.
+  действия, фоллбэк — подтверждены e2e (10 тестов).
 
 ## 10. Безопасность
 
 - Content script никогда не доверяет содержимому страницы: сообщения от страницы
   не обрабатываются (только `chrome.runtime` от SW и собственные события).
-- SW-прокси ограничен allowlist'ом origin'ов карточек, полученных этим же tab;
-  произвольный URL от content script не принимается.
+- Интерфейс исполняется в документе расширения (`app.html`), а не в мире страницы:
+  скрипты страницы не могут дотянуться до React-дерева и сессии, CSP страницы
+  на интерфейс не влияет.
+- `app.html` доступен для встраивания только с http(s)-страниц (`web_accessible_resources`);
+  сетевого прокси в service worker нет, поэтому content script не может запросить
+  произвольный URL через расширение.
 - Заголовки авторизации добавляются только к запросам к origin агента
   (эндпоинт карточки или текущий URL), не к сторонним ресурсам.
 - `eval` и динамическое исполнение строк не используются (нулевой CSP-риск).
@@ -542,38 +580,43 @@ Chrome допустим `headless: true` (проверяется на шаге 1
 
 ## 11. Риски и проверки первого шага
 
-Пункты, помеченные «проверено», подтверждены пробным прогоном 2026-12-13
-(`@a2ui/web_core@0.18.0` + `@a2ui/react@0.17.1`, bun 1.3.14).
+Пункты, помеченные «проверено», подтверждены пробными прогонами и e2e 2026-12-13
+(`@a2ui/web_core@0.18.0` + `@a2ui/react@0.17.1`, bun 1.3.14, Chrome 160).
 
-| Риск | Статус и проверка на шаге 1 |
+| Риск | Статус |
 |---|---|
+| `customElements === null` в изолированном мире content script | **проверено**: рендер `@a2ui/react` падает; решение — iframe документа расширения (§3.4) |
 | Узлы неизвестного типа не рендерятся | **проверено**: без препроцессора вывод пуст; поддерево из базовых компонентов рендерится штатно |
-| `MessageProcessor` не принимает чужие версии | **проверено**: версия обязана совпадать с каталогом; нужны три каталога (v0.9, v0.8, v1.0) |
+| `MessageProcessor` не принимает чужие версии | **проверено**: версия обязана совпадать с каталогом; зарегистрированы v0.9, v0.8 и v1.0 |
 | Формат компонента v0.9 | **проверено**: плоский (`{id, component:"Text", text}`); вложенный отвергается |
 | `A2uiSurface` нельзя тестировать в happy-dom | **проверено**: падает на `removeChild`/custom elements; unit-тесты только на состоянии процессора |
-| Tailwind v4 `?inline` + `:host`-переменные в Shadow DOM | собрать минимальную страницу, проверить, что утилиты применяются внутри shadow root |
-| Playwright + расширение в headless | прогнать smoke-загрузку `dist`; при неудаче — `xvfb-run` (на станции есть `/usr/bin/xvfb-run`) |
+| Tailwind v4 внутри iframe расширения | **проверено**: стили собираются в `assets/app-*.css`, применяются к документу iframe |
+| `process` отсутствует в content script | **проверено**: без `define` бандл падает с `process is not defined` |
+| Playwright + расширение в headless | **проверено**: работает с `channel: "chromium"`, `headless: true` после `playwright install chromium` |
 | `message/stream` не поддержан сервером | покрыто mock-режимом и unit-тестом фоллбэка |
-| cross-origin агент без SSE через прокси | ограничение зафиксировано в §3.5; в UI показывается предупреждение |
+| Cross-origin агент | **решено**: iframe расширения обращается к агенту напрямую (host permissions), прокси не нужен |
 
 ## 12. Структура файлов
 
 ```
 a2ui-browser/
+├── app.html                       # точка входа iframe-приложения
 ├── public/
 │   ├── manifest.json
 │   └── icons/{16,32,48,128}.png
 ├── package.json
 ├── bun.lock
 ├── tsconfig.json
-├── vite.content.config.ts
-├── vite.background.config.ts
+├── vite.app.config.ts             # сборка app.html + assets
+├── vite.content.config.ts         # сборка content.js (IIFE)
+├── vite.background.config.ts      # сборка background.js (ESM)
 ├── playwright.config.ts
 ├── .gitignore                     # dist/, node_modules/, test-results/
 ├── src/
+│   ├── app.tsx                    # загрузка параметров, конфигурации и карточки
 │   ├── background.ts
-│   ├── content.tsx
-│   ├── mount.tsx
+│   ├── backgroundCore.ts
+│   ├── content.tsx                # детект + монтирование iframe
 │   ├── detect.ts
 │   ├── storage.ts
 │   ├── errors.ts
@@ -584,24 +627,27 @@ a2ui-browser/
 │   │   ├── agui.ts
 │   │   └── extract.ts             # общие правила извлечения A2UI
 │   ├── a2ui/
+│   │   ├── catalogs.ts
 │   │   ├── session.ts
-│   │   ├── fallback.ts
-│   │   └── types.ts
+│   │   └── fallback.ts
 │   ├── components/
 │   │   ├── App.tsx
+│   │   ├── appState.ts
 │   │   ├── Header.tsx
 │   │   ├── Canvas.tsx
 │   │   ├── Footer.tsx
 │   │   ├── AuthModal.tsx
 │   │   ├── SurfaceErrorBoundary.tsx
-│   │   └── ui/                    # shadcn-компоненты
+│   │   └── ui/                    # shadcn-подобные примитивы
 │   └── styles.css
 ├── mock/
+│   ├── agent.ts
 │   └── server.ts
 ├── tests/
 │   ├── unit/*.test.ts
 │   └── e2e/*.spec.ts
 ├── docs/specs/2026-12-13-a2ui-browser-design.md
+├── docs/plans/2026-12-13-a2ui-browser.md
 └── README.md
 ```
 

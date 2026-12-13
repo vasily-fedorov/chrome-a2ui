@@ -1,0 +1,83 @@
+# A2UI Browser Viewer
+
+Chrome-расширение (Manifest V3), которое открывает страницы A2A/A2UI-агентов в
+интерфейсе-рендерере A2UI, не меняя URL страницы.
+
+## Что умеет
+
+- автоматически находит агента по `/.well-known/agent-card.json` (и legacy `agent.json`);
+- распознаёт страницы, отдающие A2UI JSON напрямую;
+- заменяет содержимое страницы интерфейсом рендерера (iframe документа расширения),
+  сохраняя адрес агента, F5 и закладки;
+- работает по протоколам A2A (JSON-RPC + SSE) и AG-UI (SSE), переключатель в шапке;
+- авторизация None / Bearer / API Key, автоматический запрос при 401/403;
+- рендерит официальный A2UI basic catalog (18 компонентов, 14 функций) для версий
+  v0.8, v0.9, v0.9.1 и v1.0;
+- показывает аккуратную карточку-заглушку для компонентов из неизвестного каталога.
+
+## Требования
+
+- Node >= 20.19 (Vite 8), bun 1.3+;
+- Chrome с поддержкой Manifest V3.
+
+## Установка и сборка
+
+```bash
+bun install
+bun run build
+```
+
+`dist/` — готовое распакованное расширение.
+
+## Загрузка в Chrome
+
+1. `chrome://extensions` → включить «Режим разработчика».
+2. «Загрузить распакованное расширение» → выбрать `dist/`.
+
+## Проверка на мок-агенте
+
+```bash
+bun run mock            # http://localhost:8787 — агент с карточкой
+```
+
+| Адрес | Что проверять |
+|---|---|
+| `http://localhost:8787/page` | автодетект A2A, поверхность после отправки сообщения |
+| `http://localhost:8787/json` | автодетект прямого A2UI JSON |
+| `http://localhost:8787/state` | счётчики вызовов и последнее полученное действие |
+| `http://localhost:8789/plain` | `PORT=8789 NO_CARD=1 bun run mock/server.ts` — ручной запуск по иконке (AG-UI) |
+| `http://localhost:8788/page` | `PORT=8788 AUTH_REQUIRED=1 bun run mock/server.ts` — 401 и форма авторизации |
+
+## Тесты
+
+```bash
+bun run test         # 95 unit-тестов
+bun run test:e2e     # 10 сценариев Playwright с загруженным расширением
+bun run typecheck
+```
+
+Первый запуск e2e требует браузера Playwright: `bunx playwright install chromium`.
+
+## Архитектура
+
+- `src/content.tsx` — детектор и монтирование iframe; бандл ~7 КБ, React в него не попадает;
+- `src/app.tsx` + `src/components/*` — React-приложение внутри `app.html`
+  (шапка, канвас поверхностей, панель ввода, модалка авторизации);
+- `src/transport/*` — A2A и AG-UI поверх собственного SSE-декодера;
+- `src/a2ui/*` — `MessageProcessor` из `@a2ui/web_core` с каталогами v0.9/v0.8/v1.0
+  и препроцессор фоллбэка для неизвестных компонентов;
+- `src/background.ts` — клик по иконке и доступ content script к `storage.session`.
+
+Интерфейс исполняется в документе расширения (`app.html`) внутри iframe: в изолированном
+мире content script Chrome отдаёт `customElements === null`, поэтому `@a2ui/react`
+там не рендерится. Iframe также снимает CORS-ограничения для cross-origin агентов.
+
+Дизайн: `docs/specs/2026-12-13-a2ui-browser-design.md`.
+План реализации: `docs/plans/2026-12-13-a2ui-browser.md`.
+
+## Известные ограничения
+
+- токены хранятся в `chrome.storage.local` без шифрования;
+- расширенные виджеты (`DataTable`, `Chart`, `CodeBlock`) — в v2;
+- результат автодетекта кешируется на 5 минут на origin;
+- интерфейс занимает всю страницу: содержимое исходного сайта скрывается.
