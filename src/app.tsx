@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { App } from "./components/App";
 import { lookupAgentCard } from "./detect";
+import { resolveEndpoint } from "./endpoint";
 import { authHeaders, readConfig } from "./storage";
 import type { OriginConfig } from "./storage";
 import type { Protocol } from "./transport/types";
@@ -10,7 +11,6 @@ import type { Protocol } from "./transport/types";
 interface Params {
   origin: string;
   href: string;
-  endpoint: string;
   protocol: Protocol;
 }
 
@@ -19,8 +19,7 @@ function readParams(): Params {
   const href = query.get("href") ?? "";
   const origin = query.get("origin") ?? "";
   const protocol = query.get("protocol") === "a2a" ? "a2a" : "ag-ui";
-  const endpoint = query.get("endpoint") || href || origin;
-  return { origin, href, endpoint, protocol };
+  return { origin, href, protocol };
 }
 
 async function main(): Promise<void> {
@@ -38,12 +37,15 @@ async function main(): Promise<void> {
   const mount = document.getElementById("root");
   if (!mount) return;
 
+  const endpoint = resolveEndpoint({ saved, cardUrl: lookup.card?.url, href: params.href });
+
   createRoot(mount).render(
     React.createElement(App, {
       origin: params.origin,
       config: saved,
       agentName: lookup.card?.name ?? "",
-      endpoint: lookup.card?.url ?? params.endpoint,
+      endpoint,
+      pageUrl: params.href,
       protocol,
       authRequired: lookup.authRequired,
     }),

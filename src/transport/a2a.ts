@@ -139,7 +139,9 @@ export class A2aTransport implements Transport {
       };
     }
     if (!response.ok) {
-      return { kind: "error", error: new AppError("PROTOCOL", `HTTP ${response.status}`) };
+      const hint =
+        response.status === 404 || response.status === 405 ? ": проверьте эндпоинт в настройках" : "";
+      return { kind: "error", error: new AppError("PROTOCOL", `HTTP ${response.status}${hint}`) };
     }
 
     const contentType = response.headers.get("Content-Type") ?? "";

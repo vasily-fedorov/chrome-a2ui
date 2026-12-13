@@ -54,6 +54,7 @@ async function orchestrate(force = false): Promise<void> {
       auth: saved?.auth ?? { type: "none" },
       force: true,
       agentCardUrl: result.agentCardUrl ?? saved?.agentCardUrl,
+      endpoint: saved?.endpoint,
       updatedAt: Date.now(),
     }).catch(() => undefined);
   }

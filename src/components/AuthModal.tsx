@@ -7,20 +7,31 @@ import { Input } from "./ui/Input";
 export interface AuthModalProps {
   open: boolean;
   initial: AuthConfig;
-  onSave(auth: AuthConfig): void;
+  initialEndpoint?: string;
+  pageUrl?: string;
+  onSave(auth: AuthConfig, endpoint?: string): void;
   onClose(): void;
 }
 
-export function AuthModal({ open, initial, onSave, onClose }: AuthModalProps): React.ReactElement {
+export function AuthModal({
+  open,
+  initial,
+  initialEndpoint,
+  pageUrl,
+  onSave,
+  onClose,
+}: AuthModalProps): React.ReactElement {
   const [type, setType] = React.useState<AuthConfig["type"]>(initial.type);
   const [token, setToken] = React.useState(initial.token ?? "");
+  const [endpoint, setEndpoint] = React.useState(initialEndpoint ?? "");
 
   React.useEffect(() => {
     if (open) {
       setType(initial.type);
       setToken(initial.token ?? "");
+      setEndpoint(initialEndpoint ?? "");
     }
-  }, [open, initial.type, initial.token]);
+  }, [open, initial.type, initial.token, initialEndpoint]);
 
   return React.createElement(
     Dialog,
@@ -57,13 +68,26 @@ export function AuthModal({ open, initial, onSave, onClose }: AuthModalProps): R
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => setToken(event.target.value),
           }),
       React.createElement(
+        "label",
+        { className: "block" },
+        React.createElement("span", { className: "mb-1 block text-xs opacity-70" }, "Эндпоинт агента"),
+        React.createElement(Input, {
+          type: "text",
+          value: endpoint,
+          placeholder: pageUrl ?? "",
+          "data-endpoint": "1",
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => setEndpoint(event.target.value),
+        }),
+      ),
+      React.createElement(
         "div",
         { className: "flex justify-end gap-2 pt-1" },
         React.createElement(Button, { variant: "ghost", onClick: onClose }, "Отмена"),
         React.createElement(
           Button,
           {
-            onClick: () => onSave({ type, token: type === "none" ? undefined : token }),
+            onClick: () =>
+              onSave({ type, token: type === "none" ? undefined : token }, endpoint.trim() || undefined),
             "data-action": "auth-save",
           },
           "Сохранить",

@@ -10,6 +10,7 @@ export interface OriginConfig {
   auth: AuthConfig;
   force: boolean;
   agentCardUrl?: string;
+  endpoint?: string;
   updatedAt: number;
 }
 
@@ -56,6 +57,7 @@ export function isOriginConfig(value: unknown): value is OriginConfig {
     (cfg.protocol === "a2a" || cfg.protocol === "ag-ui") &&
     isAuthConfig(cfg.auth) &&
     typeof cfg.force === "boolean" &&
+    (cfg.endpoint === undefined || typeof cfg.endpoint === "string") &&
     typeof cfg.updatedAt === "number"
   );
 }

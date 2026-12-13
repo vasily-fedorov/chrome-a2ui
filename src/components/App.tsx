@@ -18,6 +18,7 @@ export interface AppProps {
   config?: OriginConfig;
   agentName: string;
   endpoint: string;
+  pageUrl?: string;
   protocol: Protocol;
   authRequired?: boolean;
   fetchImpl?: typeof fetch;
@@ -43,6 +44,7 @@ export function App(props: AppProps): React.ReactElement {
   const [config, setConfig] = React.useState<OriginConfig | undefined>(props.config);
   const sessionRef = React.useRef<A2uiSession | undefined>(undefined);
   const transportRef = React.useRef<Transport | undefined>(undefined);
+  const endpointRef = React.useRef(endpoint);
   const lastInput = React.useRef<OutgoingInput | undefined>(undefined);
 
   const ensureSession = (): A2uiSession => {
@@ -64,7 +66,7 @@ export function App(props: AppProps): React.ReactElement {
     if (!transportRef.current) {
       transportRef.current = createTransport({
         protocol: state.protocol,
-        endpoint,
+        endpoint: endpointRef.current,
         headers: authHeaders(config?.auth ?? { type: "none" }),
         capabilities: ensureSession().capabilities(),
         fetchImpl: props.fetchImpl,
@@ -119,12 +121,15 @@ export function App(props: AppProps): React.ReactElement {
     void writeConfig(origin, next).catch(() => undefined);
   };
 
-  const saveAuth = (auth: AuthConfig): void => {
+  const saveAuth = (auth: AuthConfig, nextEndpoint?: string): void => {
+    const savedEndpoint = nextEndpoint?.trim() || undefined;
+    endpointRef.current = savedEndpoint ?? props.endpoint;
     persist({
       protocol: state.protocol,
       auth,
       force: true,
       agentCardUrl: config?.agentCardUrl,
+      endpoint: savedEndpoint,
       updatedAt: Date.now(),
     });
     transportRef.current = undefined;
@@ -142,6 +147,7 @@ export function App(props: AppProps): React.ReactElement {
       auth: config?.auth ?? { type: "none" },
       force: true,
       agentCardUrl: config?.agentCardUrl,
+      endpoint: config?.endpoint,
       updatedAt: Date.now(),
     });
   };
@@ -203,6 +209,8 @@ export function App(props: AppProps): React.ReactElement {
     React.createElement(AuthModal, {
       open: state.authOpen,
       initial: config?.auth ?? { type: "none" },
+      initialEndpoint: config?.endpoint,
+      pageUrl: props.pageUrl,
       onSave: saveAuth,
       onClose: () => dispatch({ type: "closeAuth" }),
     }),

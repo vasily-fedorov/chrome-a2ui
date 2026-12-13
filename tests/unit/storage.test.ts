@@ -43,6 +43,34 @@ test("writeConfig → readConfig возвращает ту же конфигур
   expect(cfg?.auth.type).toBe("none");
 });
 
+test("readConfig: endpoint необязателен, но при наличии должен быть строкой", async () => {
+  const area = memoryArea();
+  await writeConfig(
+    "http://legacy.test",
+    { protocol: "a2a", auth: { type: "none" }, force: false, updatedAt: 1 },
+    area,
+  );
+  const legacy = await readConfig("http://legacy.test", area);
+  expect(legacy).toBeDefined();
+  expect(legacy?.endpoint).toBeUndefined();
+
+  await writeConfig(
+    "http://endpoint.test",
+    { protocol: "a2a", auth: { type: "none" }, force: false, endpoint: "https://a.test/awp", updatedAt: 1 },
+    area,
+  );
+  expect((await readConfig("http://endpoint.test", area))?.endpoint).toBe("https://a.test/awp");
+
+  area.data[originKey("http://number.test")] = {
+    protocol: "a2a",
+    auth: { type: "none" },
+    force: false,
+    endpoint: 42,
+    updatedAt: 1,
+  };
+  expect(await readConfig("http://number.test", area)).toBeUndefined();
+});
+
 test("readConfig возвращает undefined для неизвестного origin", async () => {
   expect(await readConfig("http://none.test", memoryArea())).toBeUndefined();
 });

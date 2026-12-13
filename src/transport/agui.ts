@@ -116,7 +116,9 @@ export class AgUiTransport implements Transport {
       return;
     }
     if (!response.ok) {
-      yield { kind: "error", error: new AppError("PROTOCOL", `HTTP ${response.status}`) };
+      const hint =
+        response.status === 404 || response.status === 405 ? ": проверьте эндпоинт в настройках" : "";
+      yield { kind: "error", error: new AppError("PROTOCOL", `HTTP ${response.status}${hint}`) };
       return;
     }
     if (!response.body || !(response.headers.get("Content-Type") ?? "").includes("text/event-stream")) {
