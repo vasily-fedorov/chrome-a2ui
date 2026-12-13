@@ -19,6 +19,7 @@ export interface AppProps {
   agentName: string;
   endpoint: string;
   protocol: Protocol;
+  authRequired?: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -35,6 +36,7 @@ export function App(props: AppProps): React.ReactElement {
       },
       agentName,
       endpoint,
+      props.authRequired ?? false,
     ),
   );
   const [surfaces, setSurfaces] = React.useState<AnySurface[]>([]);
@@ -128,6 +130,7 @@ export function App(props: AppProps): React.ReactElement {
     transportRef.current = undefined;
     dispatch({ type: "closeAuth" });
     if (lastInput.current) void send(lastInput.current);
+    else if (typeof location !== "undefined") location.reload();
   };
 
   const changeProtocol = (protocol: Protocol): void => {

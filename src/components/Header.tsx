@@ -28,6 +28,7 @@ export function Header(props: HeaderProps): React.ReactElement {
   return React.createElement(
     "header",
     {
+      "data-a2ui-header": "1",
       className:
         "flex flex-wrap items-center gap-2 border-b border-[var(--a2ui-color-border)] px-4 py-2",
     },

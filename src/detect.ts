@@ -51,6 +51,19 @@ function idle(reason: ProbeResult): DetectResult {
   return { mount: false, protocol: "ag-ui", reason, needsAuth: false };
 }
 
+function fromMemo(reason: ProbeResult): DetectResult {
+  if (reason === "a2a" || reason === "json-card") {
+    return { mount: true, protocol: "a2a", reason, needsAuth: false };
+  }
+  if (reason === "auth") {
+    return { mount: true, protocol: "a2a", reason: "auth", needsAuth: true };
+  }
+  if (reason === "json-a2ui") {
+    return { mount: true, protocol: "ag-ui", reason: "json-a2ui", needsAuth: false };
+  }
+  return idle("none");
+}
+
 async function readJson(response: Response): Promise<unknown> {
   const type = response.headers.get("Content-Type") ?? "";
   if (!type.includes("json")) return undefined;
@@ -91,6 +104,36 @@ async function probeCard(
   return { kind: "none" };
 }
 
+export interface CardLookup {
+  card?: AgentCard;
+  authRequired: boolean;
+}
+
+export async function lookupAgentCard(input: {
+  origin: string;
+  href: string;
+  fetchImpl: typeof fetch;
+  headers?: Record<string, string>;
+}): Promise<CardLookup> {
+  const probed = await probeCard(input.origin, input.fetchImpl, input.headers ?? {});
+  if (probed.kind === "card") return { card: probed.card, authRequired: false };
+  if (probed.kind === "auth") return { authRequired: true };
+
+  try {
+    const response = await input.fetchImpl(input.href, {
+      method: "GET",
+      credentials: "omit",
+      headers: { Accept: "application/json", ...(input.headers ?? {}) },
+      signal: AbortSignal.timeout(CARD_TIMEOUT_MS),
+    });
+    if (response.status === 401 || response.status === 403) return { authRequired: true };
+    const body = await readJson(response);
+    return { card: isAgentCard(body) ? body : undefined, authRequired: false };
+  } catch {
+    return { authRequired: false };
+  }
+}
+
 export async function detect(input: DetectInput): Promise<DetectResult> {
   if (input.saved) {
     return {
@@ -103,7 +146,7 @@ export async function detect(input: DetectInput): Promise<DetectResult> {
   }
 
   if (isFresh(input.memo, input.now ?? Date.now())) {
-    return idle(input.memo!.result);
+    return fromMemo(input.memo!.result);
   }
 
   const probed = await probeCard(input.origin, input.fetchImpl, input.headers ?? {});

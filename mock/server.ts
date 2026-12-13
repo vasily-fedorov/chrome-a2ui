@@ -10,6 +10,7 @@ import {
 
 const PORT = Number(process.env.PORT ?? 8787);
 const AUTH_REQUIRED = process.env.AUTH_REQUIRED === "1";
+const NO_CARD = process.env.NO_CARD === "1";
 const BASE = `http://localhost:${PORT}`;
 
 const state = {
@@ -82,12 +83,20 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === "/page" || url.pathname === "/plain" || url.pathname === "/auth-page") {
+  if (
+    req.method === "GET" &&
+    (url.pathname === "/page" || url.pathname === "/plain" || url.pathname === "/auth-page")
+  ) {
     html(res, PAGE);
     return;
   }
 
   if (url.pathname === "/.well-known/agent-card.json" || url.pathname === "/.well-known/agent.json") {
+    if (NO_CARD) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("no card");
+      return;
+    }
     if (!authorized(req)) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "unauthorized" }));
@@ -132,7 +141,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === "/agui" && req.method === "POST") {
+  if ((url.pathname === "/agui" || (NO_CARD && url.pathname === "/plain")) && req.method === "POST") {
     state.agUiCalls += 1;
     if (!authorized(req)) {
       res.writeHead(401, { "Content-Type": "application/json" });
@@ -142,7 +151,15 @@ const server = createServer(async (req, res) => {
     const body: any = await readBody(req);
     const action = body?.forwardedProps?.a2uiAction?.userAction;
     if (action) state.actions.push(action);
-    const messages = action ? actionTurnMessages(action) : firstTurnMessages();
+    const text: string = Array.isArray(body?.messages)
+      ? body.messages.map((m: any) => String(m?.content ?? "")).join(" ")
+      : "";
+    const wantsUnknown = /таблиц/i.test(text);
+    const messages = action
+      ? actionTurnMessages(action)
+      : wantsUnknown
+        ? unknownComponentMessages()
+        : firstTurnMessages();
     sse(res, agUiSseFrames(messages));
     return;
   }
@@ -157,5 +174,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`[mock] http://localhost:${PORT} auth=${AUTH_REQUIRED ? "on" : "off"}`);
+  console.log(`[mock] http://localhost:${PORT} auth=${AUTH_REQUIRED ? "on" : "off"} card=${NO_CARD ? "off" : "on"}`);
 });

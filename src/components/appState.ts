@@ -28,6 +28,7 @@ export function initialState(
   config: OriginConfig | undefined,
   agentName = "",
   endpoint = "",
+  authRequired = false,
 ): AppState {
   return {
     protocol: config?.protocol ?? "ag-ui",
@@ -36,7 +37,7 @@ export function initialState(
     streaming: false,
     status: "",
     surfaceIds: [],
-    authOpen: false,
+    authOpen: authRequired,
     authType: config?.auth.type ?? "none",
   };
 }

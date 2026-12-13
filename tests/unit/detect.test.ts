@@ -173,6 +173,39 @@ test("свежее мемо отменяет сетевой запрос", async
   expect(result.reason).toBe("none");
 });
 
+test("свежее мемо с положительным результатом монтирует без сети", async () => {
+  let calls = 0;
+  const result = await detect({
+    origin: ORIGIN,
+    href: `${ORIGIN}/`,
+    contentType: "text/html",
+    memo: { result: "a2a", at: 1_000 },
+    now: 2_000,
+    fetchImpl: fakeFetch(() => {
+      calls += 1;
+      return jsonResponse(CARD);
+    }),
+  });
+  expect(calls).toBe(0);
+  expect(result.mount).toBe(true);
+  expect(result.protocol).toBe("a2a");
+});
+
+test("свежее мемо json-a2ui монтирует в режиме AG-UI", async () => {
+  const result = await detect({
+    origin: ORIGIN,
+    href: `${ORIGIN}/data`,
+    contentType: "application/json",
+    memo: { result: "json-a2ui", at: 1_000 },
+    now: 2_000,
+    fetchImpl: fakeFetch(() => {
+      throw new Error("сеть не должна вызываться");
+    }),
+  });
+  expect(result.mount).toBe(true);
+  expect(result.protocol).toBe("ag-ui");
+});
+
 test("протухшее мемо игнорируется", async () => {
   const result = await detect({
     origin: ORIGIN,

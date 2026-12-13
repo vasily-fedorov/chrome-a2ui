@@ -5,6 +5,9 @@ import { resolve } from "node:path";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // React и часть зависимостей обращаются к process.env.NODE_ENV; в content script
+  // объекта process нет, поэтому значение подставляется на этапе сборки.
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {
     outDir: "dist",
     emptyOutDir: false,
