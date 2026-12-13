@@ -241,6 +241,7 @@ node_modules/
 dist/
 test-results/
 playwright-report/
+.omo/
 *.log
 ```
 
