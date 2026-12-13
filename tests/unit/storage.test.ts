@@ -1,0 +1,82 @@
+import { expect, test } from "bun:test";
+import {
+  PROBE_TTL_MS,
+  authHeaders,
+  isFresh,
+  originKey,
+  probeKey,
+  readConfig,
+  readProbe,
+  writeConfig,
+  writeProbe,
+  type StorageAreaLike,
+} from "../../src/storage";
+import { AppError, toAppError } from "../../src/errors";
+
+function memoryArea(): StorageAreaLike & { data: Record<string, unknown> } {
+  const data: Record<string, unknown> = {};
+  return {
+    data,
+    async get(key: string) {
+      return key in data ? { [key]: data[key] } : {};
+    },
+    async set(items: Record<string, unknown>) {
+      Object.assign(data, items);
+    },
+  };
+}
+
+test("originKey/probeKey используют origin как есть", () => {
+  expect(originKey("http://localhost:10002")).toBe("a2ui.origin.http://localhost:10002");
+  expect(probeKey("http://localhost:10002")).toBe("a2ui.probe.http://localhost:10002");
+});
+
+test("writeConfig → readConfig возвращает ту же конфигурацию", async () => {
+  const area = memoryArea();
+  await writeConfig(
+    "http://a.test",
+    { protocol: "a2a", auth: { type: "none" }, force: false, updatedAt: 1 },
+    area,
+  );
+  const cfg = await readConfig("http://a.test", area);
+  expect(cfg?.protocol).toBe("a2a");
+  expect(cfg?.auth.type).toBe("none");
+});
+
+test("readConfig возвращает undefined для неизвестного origin", async () => {
+  expect(await readConfig("http://none.test", memoryArea())).toBeUndefined();
+});
+
+test("readConfig отбрасывает повреждённые записи", async () => {
+  const area = memoryArea();
+  area.data[originKey("http://bad.test")] = { protocol: "nope" };
+  expect(await readConfig("http://bad.test", area)).toBeUndefined();
+});
+
+test("authHeaders: none — пусто, bearer и apiKey — соответствующие заголовки", () => {
+  expect(authHeaders({ type: "none" })).toEqual({});
+  expect(authHeaders({ type: "bearer", token: "t" })).toEqual({ Authorization: "Bearer t" });
+  expect(authHeaders({ type: "apiKey", token: "k" })).toEqual({ "X-API-Key": "k" });
+});
+
+test("authHeaders не отдаёт заголовок без токена", () => {
+  expect(authHeaders({ type: "bearer" })).toEqual({});
+  expect(authHeaders({ type: "apiKey", token: "" })).toEqual({});
+});
+
+test("мемо: свежее < TTL, старое — нет", async () => {
+  const area = memoryArea();
+  await writeProbe("http://p.test", "a2a", area, 1_000);
+  const memo = await readProbe("http://p.test", area);
+  expect(isFresh(memo, 1_000 + PROBE_TTL_MS - 1)).toBe(true);
+  expect(isFresh(memo, 1_000 + PROBE_TTL_MS)).toBe(false);
+  expect(isFresh(undefined, 5_000)).toBe(false);
+});
+
+test("toAppError сохраняет AppError и оборачивает прочие", () => {
+  const original = new AppError("PROTOCOL", "bad");
+  expect(toAppError(original)).toBe(original);
+  const wrapped = toAppError(new Error("boom"));
+  expect(wrapped.code).toBe("UNKNOWN");
+  expect(wrapped.message).toBe("boom");
+});
