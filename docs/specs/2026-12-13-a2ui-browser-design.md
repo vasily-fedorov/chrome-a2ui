@@ -49,7 +49,9 @@
   legacy-путь `{origin}/.well-known/agent.json` пробуется вторым.
 - **A2A-расширение A2UI**: URI `https://a2ui.org/a2a-extension/a2ui/v0.9`,
   заголовок `X-A2A-Extensions`, идентификатор каталога
-  `https://a2ui.org/specification/v0_9/basic_catalog.json`.
+  `https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`
+  (проверено: это `basicCatalog.id` из `@a2ui/web_core@0.18.0`; форма
+  `.../v0_9/basic_catalog.json` из вводных материалов неверна).
 - **A2A: действия клиента** передаются как `DataPart`:
   `{kind:"data", data:[{version:"v0.9", action:{...}}], metadata:{mimeType:"application/a2ui+json"}}`.
 - **AG-UI: поверхности** приходят событием `ACTIVITY_SNAPSHOT` с
@@ -58,8 +60,20 @@
   Устаревшее событие `CUSTOM` с `name: "a2ui"` (из `tz.md`) поддерживается как
   обратная совместимость, но не является основным путём.
 - **A2UI-операции v0.9**: `createSurface`, `updateComponents`, `updateDataModel`,
-  `deleteSurface`. `MessageProcessor` из web_core дополнительно принимает v0.8,
-  v0.9.1 и v1.0 (автоопределение по payload).
+  `deleteSurface`. `MessageProcessor` определяет версию по payload, но **не**
+  подменяет каталог: сообщение принимается только тем каталогом, чья
+  `protocolVersion` совпадает с версией сообщения. Проверено: `v0.9.1` обслуживается
+  каталогом v0.9, а `v1.0` с каталогом v0.9 падает с
+  `catalog specification version (0.9) does not match message protocol version (1.0)`.
+  Поэтому регистрируются три каталога: v0.9, v0.8 (legacy) и v1.0
+  (`@a2ui/web_core/catalogs/basic/v1`); в одном процессоре они сосуществуют без ошибок.
+- **Wire-формат компонента v0.9 — плоский**: `{id, component: "Text", text: "..."}`.
+  Вложенная форма `{id, component: {Text: {...}}}` отвергается с
+  `Cannot create component root without a type`. У `Button` текст задаётся через
+  `child` (ссылка на `Text`), а действие — `action: {event: {name, context}}`;
+  свойства `label` и `action.name` невалидны.
+- **`basicCatalog`** имеет свойство `id` (не `catalogId`); Markdown-рендерер —
+  `renderMarkdown` из `@a2ui/markdown-it`.
 - **Content script и сеть**: content script подчиняется same-origin policy; cross-origin
   запрос остаётся cross-origin даже при `host_permissions`. В изолированном мире
   действует CSP расширения, CSP страницы — только для `world: "MAIN"`.
@@ -194,7 +208,7 @@ export interface Transport {
       "parts": [{ "kind": "text", "text": "..." }],
       "metadata": {
         "a2uiClientCapabilities": {
-          "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/basic_catalog.json"]
+          "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
         }
       }
     }
@@ -302,12 +316,16 @@ export interface Transport {
 
 ```ts
 new MessageProcessor<ReactCatalogComponent>(
-  [basicCatalog],
+  [basicCatalogV09, basicCatalogV08, basicCatalogV10],
   (action) => this.onAction(action),          // → transport.send({kind:"action", action})
   { reportErrorsOnly: true, errorHandler: (e) => this.emitError(e) }
 );
 ```
 
+- Три каталога обязательны: `MessageProcessor` сопоставляет сообщение каталогу по
+  `protocolVersion` и не подменяет его. Источники: `@a2ui/web_core/v0_9/basic_catalog`,
+  `@a2ui/web_core/v0_8/basic_catalog`, `@a2ui/web_core/catalogs/basic/v1`.
+  Проверено: все три сосуществуют в одном процессоре, ошибок нет.
 - `processor.processMessages(payload)` для каждого `messages` из транспорта;
 - поверхности берутся из `processor.getSurfaces()` / `processor.onSurfaceCreated` /
   `processor.onSurfaceDeleted`; каждая рендерится отдельным
@@ -315,33 +333,46 @@ new MessageProcessor<ReactCatalogComponent>(
 - `reset()` создаёт новый `MessageProcessor` (старый `model.dispose()`), очищает
   поверхности и `threadId` AG-UI;
 - объявляемая версия — v0.9; входящие payload'ы v0.8/v0.9/v0.9.1/v1.0 принимаются
-  `MessageProcessor` без дополнительного кода.
+  зарегистрированными каталогами.
 
 ### 5.2 Каталог и фоллбэк
 
 - Регистрируется `basicCatalog` из `@a2ui/web_core/v0_9/basic_catalog`
-  (18 компонентов, 14 функций). Свой каталог не создаётся.
-- Фоллбэк: препроцессор `src/a2ui/fallback.ts` до передачи в процессор проходит по
-  `updateComponents.components[]` (v0.9) и заменяет компонент с типом, отсутствующим
-  в `basicCatalog.components`, на:
+  (18 компонентов, 14 функций) и его аналоги для v0.8/v1.0 (см. §5.1).
+  Собственный каталог не создаётся, `catalogId` остаётся стандартным.
+- **Фоллбэк строится из базовых компонентов** `Card` + `Column` + `Text`:
+  препроцессор заменяет каждый компонент с неизвестным типом на поддерево
+  из зарегистрированных типов. Проверено: такое поддерево проходит `MessageProcessor`
+  без ошибок и рендерится штатным путём, не требуя собственной React-реализации
+  и собственного `createComponentImplementation`.
 
-```json
-{ "id": "<исходный id>", "component": { "UnknownComponent": { "originalType": "<тип>", "raw": { ... } } } }
-```
+  Для компонента `{id: "x", component: "DataTable", rows: [1,2]}` генерируется:
 
-- `UnknownComponent` реализуется через `createComponentImplementation` и рендерит
-  карточку: имя типа, кнопка «Показать JSON» с раскрываемым `<pre>`.
+  ```
+  {id:"x",            component:"Card",   child:"x__inner"}
+  {id:"x__inner",     component:"Column", children:["x__title","x__json"]}
+  {id:"x__title",     component:"Text",   text:"**Неизвестный компонент:** `DataTable`"}
+  {id:"x__json",      component:"Text",   text:"```json\n{\"component\":\"DataTable\",\"rows\":[1,2]}\n```"}
+  ```
+
+  Имя типа и сырой JSON выводятся как Markdown в `Text`, поэтому отдельный виджет
+  «показать JSON» не нужен — работает штатный Markdown-рендерер, а код показывается
+  в блоке кода. Сами компоненты-заглушки помечаются суффиксом `__`, чтобы не
+  конфликтовать с id агента; при совпадении id суффикс наращивается (`__2`).
+- Препроцессор `src/a2ui/fallback.ts` работает с плоским форматом (v0.9/1.0):
+  `{id, component: "<Тип>", ...props}`. Для legacy v0.8
+  (`{id, component: {Тип: {...props}}}`) тип извлекается из единственного ключа
+  вложенного объекта, а сгенерированное поддерево пишется в v0.8-форме.
+- Препроцессор применяется к `updateComponents.components[]` и к `createSurface.components`
+  (v1.0 присылает компоненты прямо в `createSurface`).
 - Каждая поверхность обёрнута в React ErrorBoundary: ошибка рендера одной поверхности
   не ломает остальные.
-- Для неизвестного типа во входных сообщениях v1.0 (если препроцессор v0.9 неприменим)
-  поведение `unknown-type` узлов проверяется на первом шаге реализации; если
-  `A2uiSurface` не рендерит их вовсе, препроцессор расширяется на v1.0.
 
 ### 5.3 Markdown и тема
 
-- Markdown: `MarkdownComponentContext` с компонентом на базе `@a2ui/markdown-it`
-  (или `MarkdownContext` с функцией `renderMarkdown`); выбирается тот вариант,
-  который совместим с `A2uiSurface` в `@a2ui/react@0.17.1` (проверяется на шаге 1).
+- Markdown: `MarkdownContext.Provider` с функцией `renderMarkdown` из
+  `@a2ui/markdown-it` (проверено: `renderMarkdown` экспортируется, `MarkdownContext` —
+  React-контекст; `A2uiSurface` читает его при рендере `Text`).
 - Тема: `injectBasicCatalogStyles(shadowRoot)`; CSS-переменные basic catalog
   переопределяются под палитру shadcn в `styles.css` (секция `:host`).
 - Тёмная тема: `prefers-color-scheme` внутри Shadow DOM, без настройки в UI v1.
@@ -408,6 +439,11 @@ interface OriginConfig {
 
 ### 9.1 Unit (`bun test`)
 
+Unit-тесты проверяют **состояние процессора и чистые функции**, а не отрендеренный HTML:
+`A2uiSurface` требует клиентского React-рендера и в happy-dom падает на манипуляциях
+с DOM (`removeChild`, custom elements) — это проверено пробным прогоном, поэтому
+HTML-проверки вынесены в e2e, где работает настоящий Chrome.
+
 1. `sse.test.ts`: разрывы чанков внутри строки, CRLF, многострочный `data:`,
    комментарии, `[DONE]`, битый JSON, abort.
 2. `a2a.test.ts`: извлечение из `task`/`message`/`status-update`/`artifact-update`,
@@ -418,11 +454,18 @@ interface OriginConfig {
 4. `detect.test.ts`: 200 + валидная карточка, 401, 403, HTML вместо JSON, legacy-путь,
    сохранённая конфигурация, JSON-документ, TTL memo (fake `chrome.storage.session`).
 5. `storage.test.ts`: roundtrip настроек по origin, построение auth-заголовков.
-6. `session.test.ts`: v0.9 `createSurface`+`updateComponents` через `MessageProcessor`
-   с `basicCatalog` → поверхность и узлы существуют; v0.8 `surfaceUpdate`+`beginRendering`
-   → поверхность существует (доказательство mux версий).
-7. `fallback.test.ts`: неизвестный тип заменяется на `UnknownComponent`,
-   известный не меняется.
+6. `session.test.ts`, проверки на `MessageProcessor` без DOM:
+   - v0.9 `createSurface` + `updateComponents` → `getSurfaces()` содержит surface,
+     `componentsModel.componentsMap` содержит ожидаемые id;
+   - v0.8 `beginRendering` + `surfaceUpdate` → surface существует;
+   - v1.0 `createSurface` + `updateComponents` → surface существует;
+   - `dispatchAction` → обработчик получил `{name, surfaceId, sourceComponentId, context}`;
+   - `deleteSurface` → surface исчез;
+   - неизвестный `catalogId` → ошибка `A2uiCatalogError`, процессор жив.
+ 7. `fallback.test.ts`: неизвестный тип заменяется поддеревом `Card`/`Column`/`Text`
+   с сохранением исходного id, известный тип не меняется, исходные свойства
+   попадают в Markdown-JSON, суффикс `__` наращивается при конфликте id,
+   legacy v0.8-форма обрабатывается и остаётся в v0.8-форме.
 8. `serialize.test.ts`: тело A2A (`DataPart`) и AG-UI (`forwardedProps`) для действия.
 
 ### 9.2 Мок-агент (`mock/server.ts`, Node http, без зависимостей)
@@ -456,7 +499,8 @@ Chrome допустим `headless: true` (проверяется на шаге 1
 4. `GET /plain` → SW-сообщение `FORCE_MOUNT` (эмуляция клика через
    `context.serviceWorkers()[0].evaluate`) → UI в режиме AG-UI.
 5. Клик по `Button` в поверхности → мок зафиксировал действие (`/state`), UI обновился.
-6. Неизвестный компонент в ответе агента → карточка-фоллбэк с раскрываемым JSON.
+6. Неизвестный компонент в ответе агента → карточка-заглушка с именем типа и
+   JSON в блоке кода (фоллбэк из базовых компонентов, §5.2).
 
 ### 9.4 Приёмочные критерии
 
@@ -480,11 +524,17 @@ Chrome допустим `headless: true` (проверяется на шаге 1
 
 ## 11. Риски и проверки первого шага
 
-| Риск | Проверка на шаге 1 |
+Пункты, помеченные «проверено», подтверждены пробным прогоном 2026-12-13
+(`@a2ui/web_core@0.18.0` + `@a2ui/react@0.17.1`, bun 1.3.14).
+
+| Риск | Статус и проверка на шаге 1 |
 |---|---|
-| `A2uiSurface` не рендерит узлы `unknown-type` (v1.0) | прогнать v1.0 payload с неизвестным типом, при необходимости расширить препроцессор |
+| Узлы неизвестного типа не рендерятся | **проверено**: без препроцессора вывод пуст; поддерево из базовых компонентов рендерится штатно |
+| `MessageProcessor` не принимает чужие версии | **проверено**: версия обязана совпадать с каталогом; нужны три каталога (v0.9, v0.8, v1.0) |
+| Формат компонента v0.9 | **проверено**: плоский (`{id, component:"Text", text}`); вложенный отвергается |
+| `A2uiSurface` нельзя тестировать в happy-dom | **проверено**: падает на `removeChild`/custom elements; unit-тесты только на состоянии процессора |
 | Tailwind v4 `?inline` + `:host`-переменные в Shadow DOM | собрать минимальную страницу, проверить, что утилиты применяются внутри shadow root |
-| Playwright + расширение в headless | прогнать smoke-загрузку `dist`; при неудаче — `xvfb-run` |
+| Playwright + расширение в headless | прогнать smoke-загрузку `dist`; при неудаче — `xvfb-run` (на станции есть `/usr/bin/xvfb-run`) |
 | `message/stream` не поддержан сервером | покрыто mock-режимом и unit-тестом фоллбэка |
 | cross-origin агент без SSE через прокси | ограничение зафиксировано в §3.5; в UI показывается предупреждение |
 
@@ -525,8 +575,7 @@ a2ui-browser/
 │   │   ├── Canvas.tsx
 │   │   ├── Footer.tsx
 │   │   ├── AuthModal.tsx
-│   │   ├── FallbackSurface.tsx
-│   │   ├── UnknownComponent.tsx
+│   │   ├── SurfaceErrorBoundary.tsx
 │   │   └── ui/                    # shadcn-компоненты
 │   └── styles.css
 ├── mock/
