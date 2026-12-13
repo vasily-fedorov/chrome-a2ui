@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-:host {
-  color-scheme: light dark;
+:root {
+  color-scheme: light;
   --a2ui-color-primary: light-dark(#0f172a, #f8fafc);
   --a2ui-color-primary-light: light-dark(#334155, #cbd5e1);
   --a2ui-color-primary-dark: light-dark(#020617, #ffffff);
@@ -39,6 +39,18 @@
   --a2ui-font-scale: 1;
   --a2ui-line-height-body: 1.5;
   --a2ui-line-height-headings: 1.2;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--a2ui-color-background);
+  color: var(--a2ui-color-on-background);
 }
 
 .a2ui-app {
