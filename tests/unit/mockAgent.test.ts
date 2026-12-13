@@ -1,0 +1,67 @@
+import { expect, test } from "bun:test";
+import {
+  A2UI_OPERATIONS_KEY,
+  actionTurnMessages,
+  agentCard,
+  agUiSseFrames,
+  a2aSseFrames,
+  firstTurnMessages,
+  unknownComponentMessages,
+} from "../../mock/agent";
+
+const CATALOG = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+
+test("карточка валидна и содержит url и расширение", () => {
+  const card = agentCard("http://localhost:8787") as any;
+  expect(typeof card.name).toBe("string");
+  expect(card.url).toBe("http://localhost:8787/a2a");
+  const uris = card.capabilities.extensions.map((e: any) => e.uri);
+  expect(uris).toContain("https://a2ui.org/a2a-extension/a2ui/v0.9");
+});
+
+test("первый ход создаёт поверхность и валидные компоненты v0.9", () => {
+  const messages = firstTurnMessages() as any[];
+  expect(messages[0].createSurface.catalogId).toBe(CATALOG);
+  const components = messages[1].updateComponents.components;
+  expect(components.some((c: any) => c.component === "Text")).toBe(true);
+  expect(components.some((c: any) => c.component === "Button")).toBe(true);
+  for (const component of components) expect(typeof component.component).toBe("string");
+});
+
+test("неизвестный компонент отдаётся агентом как есть", () => {
+  const messages = unknownComponentMessages() as any[];
+  const components = messages[1].updateComponents.components;
+  expect(components.some((c: any) => c.component === "DataTable")).toBe(true);
+});
+
+test("ответ на действие содержит имя действия", () => {
+  const messages = actionTurnMessages({ name: "submit", surfaceId: "s1" }) as any[];
+  expect(JSON.stringify(messages)).toContain("submit");
+});
+
+test("A2A SSE-кадры разбираются как JSON-RPC с DataPart", () => {
+  const frames = a2aSseFrames(firstTurnMessages());
+  expect(frames.length).toBeGreaterThan(0);
+  for (const frame of frames) {
+    expect(frame.startsWith("data: ")).toBe(true);
+    expect(frame.endsWith("\n\n")).toBe(true);
+    const payload = JSON.parse(frame.slice(6));
+    expect(payload.jsonrpc).toBe("2.0");
+    expect(payload.result.kind).toBe("status-update");
+    const part = payload.result.status.message.parts[0];
+    expect(part.kind).toBe("data");
+    expect(Array.isArray(part.data)).toBe(true);
+  }
+});
+
+test("AG-UI SSE-кадры содержат ACTIVITY_SNAPSHOT с операциями", () => {
+  const frames = agUiSseFrames(firstTurnMessages());
+  const snapshots = frames
+    .map((frame) => JSON.parse(frame.slice(6)))
+    .filter((event) => event.type === "ACTIVITY_SNAPSHOT");
+  expect(snapshots.length).toBeGreaterThan(0);
+  expect(snapshots[0].activityType).toBe("a2ui-surface");
+  expect(Array.isArray(snapshots[0].content[A2UI_OPERATIONS_KEY])).toBe(true);
+  expect(frames.some((frame) => frame.includes("RUN_STARTED"))).toBe(true);
+  expect(frames.some((frame) => frame.includes("RUN_FINISHED"))).toBe(true);
+});
