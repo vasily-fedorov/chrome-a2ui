@@ -1,10 +1,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
+  a2aSseFrames,
+  a2aTextFrames,
+  actionTextFrames,
   actionTurnMessages,
   agentCard,
   agUiCustomFrames,
   agUiSseFrames,
-  a2aSseFrames,
   capabilityErrorFrames,
   firstTurnMessages,
   hasA2uiCapabilities,
@@ -128,7 +130,10 @@ const server = createServer(async (req, res) => {
 
     const wantsStream = typeof body?.method === "string" && body.method === "message/stream";
     if (wantsStream) {
-      sse(res, a2aSseFrames(action ? actionTurnMessages(action as any) : firstTurnMessages()));
+      const frames = action
+        ? [...a2aSseFrames(actionTurnMessages(action as any)), ...a2aTextFrames("Заказ принят.")]
+        : a2aSseFrames(firstTurnMessages());
+      sse(res, frames);
       return;
     }
     const messages = action ? actionTurnMessages(action as any) : firstTurnMessages();
@@ -166,11 +171,11 @@ const server = createServer(async (req, res) => {
       sse(res, agUiCustomFrames(v10SurfaceMessages()));
       return;
     }
-    const messages = action
-      ? actionTurnMessages(action)
-      : /таблиц/i.test(text)
-        ? unknownComponentMessages()
-        : firstTurnMessages();
+    if (action) {
+      sse(res, actionTextFrames("Заказ принят."));
+      return;
+    }
+    const messages = /таблиц/i.test(text) ? unknownComponentMessages() : firstTurnMessages();
     sse(res, agUiSseFrames(messages));
     return;
   }

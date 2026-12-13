@@ -13,12 +13,20 @@ test("setProtocol меняет протокол", () => {
   expect(next.protocol).toBe("ag-ui");
 });
 
-test("setStreaming выставляет флаг и очищает статус при остановке", () => {
-  const streaming = reduce(initialState(config), { type: "setStreaming", value: true });
-  expect(streaming.streaming).toBe(true);
-  const stopped = reduce({ ...streaming, status: "печатает" }, { type: "setStreaming", value: false });
-  expect(stopped.streaming).toBe(false);
-  expect(stopped.status).toBe("");
+test("appendStatus накапливает дельты, setStreaming сохраняет результат", () => {
+  let state = reduce(initialState(config), { type: "setStreaming", value: true });
+  state = reduce(state, { type: "appendStatus", text: "Заказ " });
+  state = reduce(state, { type: "appendStatus", text: "принят" });
+  state = reduce(state, { type: "appendStatus", text: "." });
+  expect(state.status).toBe("Заказ принят.");
+  state = reduce(state, { type: "setStreaming", value: false });
+  expect(state.status).toBe("Заказ принят.");
+});
+
+test("новый ход очищает текст предыдущего", () => {
+  let state = reduce(initialState(config), { type: "appendStatus", text: "старое" });
+  state = reduce(state, { type: "setStreaming", value: true });
+  expect(state.status).toBe("");
 });
 
 test("setError сохраняет код и сообщение, clearError очищает", () => {

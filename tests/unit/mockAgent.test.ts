@@ -6,6 +6,7 @@ import {
   hasA2uiCapabilities,
   v10SurfaceMessages,
   actionTurnMessages,
+  actionTextFrames,
   agentCard,
   agUiSseFrames,
   a2aSseFrames,
@@ -41,6 +42,17 @@ test("неизвестный компонент отдаётся агентом 
 test("ответ на действие содержит имя действия", () => {
   const messages = actionTurnMessages({ name: "submit", surfaceId: "s1" }) as any[];
   expect(JSON.stringify(messages)).toContain("submit");
+});
+
+test("actionTextFrames отдаёт несколько дельт, склейка равна исходному тексту", () => {
+  const events = actionTextFrames("Заказ принят.").map((frame) => JSON.parse(frame.slice(6)));
+  const deltas = events
+    .filter((event) => event.type === "TEXT_MESSAGE_CONTENT")
+    .map((event) => event.delta);
+  expect(deltas.length).toBeGreaterThan(1);
+  expect(deltas.join("")).toBe("Заказ принят.");
+  expect(events[0].type).toBe("RUN_STARTED");
+  expect(events.at(-1).type).toBe("RUN_FINISHED");
 });
 
 test("A2A SSE-кадры разбираются как JSON-RPC с DataPart", () => {

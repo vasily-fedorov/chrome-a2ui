@@ -86,7 +86,7 @@ export function App(props: AppProps): React.ReactElement {
       return;
     }
     if (event.kind === "status") {
-      dispatch({ type: "setStatus", text: event.text });
+      dispatch({ type: "appendStatus", text: event.text });
       return;
     }
     if (event.kind === "error") {

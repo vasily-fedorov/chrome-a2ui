@@ -17,7 +17,7 @@ export interface AppState {
 export type AppAction =
   | { type: "setProtocol"; protocol: Protocol }
   | { type: "setStreaming"; value: boolean }
-  | { type: "setStatus"; text: string }
+  | { type: "appendStatus"; text: string }
   | { type: "setError"; error: { code: ErrorCode; message: string } }
   | { type: "clearError" }
   | { type: "setSurfaces"; surfaceIds: string[] }
@@ -47,9 +47,9 @@ export function reduce(state: AppState, action: AppAction): AppState {
     case "setProtocol":
       return { ...state, protocol: action.protocol };
     case "setStreaming":
-      return { ...state, streaming: action.value, status: action.value ? state.status : "" };
-    case "setStatus":
-      return { ...state, status: action.text };
+      return { ...state, streaming: action.value, status: action.value ? "" : state.status };
+    case "appendStatus":
+      return { ...state, status: state.status + action.text };
     case "setError":
       return {
         ...state,

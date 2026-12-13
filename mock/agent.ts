@@ -124,6 +124,44 @@ export function agUiSseFrames(messages: unknown[]): string[] {
   ];
 }
 
+function chunkText(text: string): string[] {
+  return text.match(/.{1,8}/gs) ?? [text];
+}
+
+export function actionTextFrames(text: string): string[] {
+  const frames = [
+    `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,
+    `data: ${JSON.stringify({ type: "TEXT_MESSAGE_START", messageId: "mock-text" })}\n\n`,
+  ];
+  for (const chunk of chunkText(text)) {
+    frames.push(
+      `data: ${JSON.stringify({ type: "TEXT_MESSAGE_CONTENT", messageId: "mock-text", delta: chunk })}\n\n`,
+    );
+  }
+  frames.push(`data: ${JSON.stringify({ type: "TEXT_MESSAGE_END", messageId: "mock-text" })}\n\n`);
+  frames.push(
+    `data: ${JSON.stringify({ type: "RUN_FINISHED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,
+  );
+  return frames;
+}
+
+export function a2aTextFrames(text: string): string[] {
+  return chunkText(text).map(
+    (chunk) =>
+      `data: ${JSON.stringify({
+        jsonrpc: "2.0",
+        id: "mock",
+        result: {
+          kind: "status-update",
+          status: {
+            state: "working",
+            message: { kind: "message", role: "agent", parts: [{ kind: "text", text: chunk }] },
+          },
+        },
+      })}\n\n`,
+  );
+}
+
 export function v10SurfaceMessages(): unknown[] {
   return [
     { version: "1.0", deleteSurface: { surfaceId: "order_form" } },

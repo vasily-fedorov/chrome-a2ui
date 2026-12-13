@@ -36,7 +36,15 @@ export function Canvas({
         )
       : null,
     status
-      ? React.createElement("div", { className: "mb-2 text-xs opacity-60", "data-a2ui-status": "1" }, status)
+      ? React.createElement(
+          "div",
+          {
+            "data-a2ui-status": "1",
+            className:
+              "mb-3 whitespace-pre-wrap rounded-[var(--a2ui-border-radius)] border border-[var(--a2ui-color-border)] bg-[var(--a2ui-color-surface)] px-3 py-2 text-sm leading-relaxed",
+          },
+          status,
+        )
       : null,
     surfaceIds.length === 0
       ? React.createElement(

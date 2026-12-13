@@ -13,6 +13,7 @@ test("клик по Button в поверхности отправляет дей
   await expect(app.locator('[data-a2ui-canvas="1"]')).toContainText("Действие получено", {
     timeout: 20_000,
   });
+  await expect(app.locator('[data-a2ui-status="1"]')).toContainText("Заказ принят.");
 
   const state = await (await request.get("http://localhost:8787/state")).json();
   expect(state.actions.length).toBeGreaterThan(0);
