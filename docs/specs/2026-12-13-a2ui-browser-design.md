@@ -50,18 +50,29 @@
 
 - **Agent card (A2A, текущая спека)**: `GET {origin}/.well-known/agent-card.json`;
   legacy-путь `{origin}/.well-known/agent.json` пробуется вторым.
-- **A2A-расширение A2UI**: URI `https://a2ui.org/a2a-extension/a2ui/v0.9`,
-  заголовок `X-A2A-Extensions`, идентификатор каталога
+- **A2A-расширение A2UI**: URI `https://a2ui.org/a2a-extension/a2ui/v0.9` и
+  `https://a2ui.org/a2a-extension/a2ui/v1.0`; клиент шлёт оба в `X-A2A-Extensions`
+  через запятую, чтобы агент выбрал новейшее поддерживаемое (v1.0), а старые —
+  v0.9. Идентификатор каталога v0.9 —
   `https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`
   (проверено: это `basicCatalog.id` из `@a2ui/web_core@0.18.0`; форма
   `.../v0_9/basic_catalog.json` из вводных материалов неверна).
-- **A2A: действия клиента** передаются как `DataPart`:
-  `{kind:"data", data:[{version:"v0.9", action:{...}}], metadata:{mimeType:"application/a2ui+json"}}`.
+- **A2A: действия клиента** передаются `DataPart.data` **объектом**:
+  `{kind:"data", data:{version:"<версия поверхности>", action:{...}}, metadata:{mimeType:"application/a2ui+json"}}`.
+  `version` — `1.0` для v1.0 и `v0.9`/`v0.9.1` для legacy; `protocolVersion`
+  поверхности в `action` не утекает. Почему объект, а не массив: A2A SDK типизирует
+  `DataPart.data` как `dict`, официальный `a2ui-e2e-agent` читает `data.action`;
+  массив отклоняется с JSON-RPC `-32602`.
 - **AG-UI: поверхности** приходят событием `ACTIVITY_SNAPSHOT` с
-  `activityType: "a2ui-surface"` и `content.a2ui_operations` (массив операций).
-  Действия — `forwardedProps.a2uiAction.userAction`.
-  Устаревшее событие `CUSTOM` с `name: "a2ui"` (из `tz.md`) поддерживается как
-  обратная совместимость, но не является основным путём.
+  `activityType: "a2ui-surface"`, `messageId` и `content.a2ui_operations` (строго
+  массив операций). `replace:true` заменяет содержимое activity и применяется
+  повторно; `replace:false` с уже виденным `messageId` игнорируется. Инкрементальные
+  изменения — `ACTIVITY_DELTA` с JSON Patch (add/remove/replace/move/copy/test) по
+  сохранённому `content`; в сессию отдаются только новые операции, правка уже
+  применённых — ошибка протокола. Действия — `forwardedProps.a2uiAction.userAction`
+  (и плоские поля верхнего уровня для живого агента). Устаревшее событие `CUSTOM`
+  с `name: "a2ui"` (из `tz.md`) поддерживается только для обратной совместимости;
+  мок его не отправляет.
 - **A2UI-операции v0.9**: `createSurface`, `updateComponents`, `updateDataModel`,
   `deleteSurface`. `MessageProcessor` определяет версию по payload, но **не**
   подменяет каталог: сообщение принимается только тем каталогом, чья
@@ -237,10 +248,21 @@ export interface Transport {
 
 - Заголовки: `Content-Type: application/json`,
   `Accept: text/event-stream, application/json`,
-  `X-A2A-Extensions: https://a2ui.org/a2a-extension/a2ui/v0.9`, плюс auth.
-- Действие вместо текста: `parts: [{kind:"data", data:[{version:"v0.9", action}], metadata:{mimeType:"application/a2ui+json"}}]`.
-  `data` — массив (как в спеке расширения); объект вместо массива принимается
-  агентом, но мы всегда отправляем массив.
+  `X-A2A-Extensions: https://a2ui.org/a2a-extension/a2ui/v1.0, https://a2ui.org/a2a-extension/a2ui/v0.9`, плюс auth.
+- Действие вместо текста: `parts: [{kind:"data", data:{version:"v0.9", action}, metadata:{mimeType:"application/a2ui+json"}}]`.
+  `data` — объект (не массив): A2A SDK `DataPart.data` — словарь, официальный агент
+  ожидает `data.action`. `version` берётся из версии поверхности: `1.0` для v1.0,
+  `v0.9.1`/`v0.9` для legacy.
+- Ответ HTTP 200 с JSON-RPC `error` (например `-32602`) не проглатывается: ошибка
+  `PROTOCOL` с `code` и `message` уходит в UI.
+- Диалог продолжается через `contextId`: транспорт запоминает `result.contextId`
+  (или `status.message.contextId`) из ответа и шлёт `message.contextId` в следующем
+  запросе. Проверено на официальном `a2ui-e2e-agent`: без возврата `contextId`
+  действие открывает новый контекст и не находит сценарий («No scenario opens with
+  …»), с `contextId` — приходит подтверждение входа.
+- Сообщения с `role: "user"` в `status.message` (эхо запроса) не извлекаются;
+  одинаковые A2UI-сообщения, пришедшие в `status-update` и `artifact-update` одного
+  хода (официальный агент дублирует их), дедуплицируются по каноническому JSON.
 - Фоллбэк: если ответ не `text/event-stream` либо JSON-RPC вернул ошибку метода
   (`-32601`, `-32600`), повторить запрос с `method: "message/send"` и разобрать
   одиночный JSON. Фоллбэк выполняется один раз на запрос, не рекурсивно.
@@ -251,8 +273,10 @@ export interface Transport {
   - `result.kind === "artifact-update"` → `result.artifact.parts`;
   - из каждого `part`: `kind === "data"` → `part.data` (объект или массив; массив
     разворачивается поэлементно), `kind === "text"` → статус, `kind === "error"` → ошибка;
-  - элемент считается A2UI-сообщением, если это объект с любым из ключей операций
-    (см. §3.3 шаг 4).
+  - элемент data считается A2UI-сообщением, если это объект с любым из ключей
+    операций (см. §3.3 шаг 4); элемент без A2UI-ключей даёт ошибку `PROTOCOL`;
+    data-часть с `metadata.mimeType`, отличным от `application/a2ui+json`,
+    игнорируется (чужая часть).
 
 ### 4.3 AG-UI
 
@@ -273,6 +297,7 @@ export interface Transport {
       "1.0": { "supportedCatalogIds": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"] }
     },
     "a2uiClientCapabilities": {
+      "v0.9.1": { "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"] },
       "v0.9": { "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"] }
     }
   }
@@ -296,7 +321,7 @@ v1.0-агент — `a2uiRendererCapabilities`, v0.9-агент — `a2uiClientC
   "messages": [],
   "forwardedProps": {
     "a2uiRendererCapabilities": { "1.0": { "supportedCatalogIds": ["..."] } },
-    "a2uiClientCapabilities": { "v0.9": { "supportedCatalogIds": ["..."] } },
+    "a2uiClientCapabilities": { "v0.9.1": { "supportedCatalogIds": ["..."] }, "v0.9": { "supportedCatalogIds": ["..."] } },
     "a2uiAction": {
       "name": "...",
       "surfaceId": "...",
@@ -321,11 +346,12 @@ v1.0-агент — `a2uiRendererCapabilities`, v0.9-агент — `a2uiClientC
 | type | обработка |
 |---|---|
 | `RUN_STARTED` | сохранить `threadId` из события |
-| `ACTIVITY_SNAPSHOT` + `activityType === "a2ui-surface"` | `content.a2ui_operations` → `messages` |
-| `CUSTOM` + `name === "a2ui"` | `value` → `messages`; так работает живой v1.0-агент (по одному событию на операцию) |
+| `ACTIVITY_SNAPSHOT` + `activityType === "a2ui-surface"` | требуются `messageId` и массив `content.a2ui_operations`; `replace:true` применяется повторно, `replace:false` с виденным `messageId` игнорируется |
+| `ACTIVITY_DELTA` + `activityType === "a2ui-surface"` | применить JSON Patch к сохранённому `content`, отдать только новые операции; правка/удаление уже применённых — ошибка `PROTOCOL` |
+| `CUSTOM` + `name === "a2ui"` | `value` → `messages` (legacy-совместимость; новым агентам не требуется) |
 | `TEXT_MESSAGE_CONTENT` | `delta` → `status` |
-| `RUN_ERROR` | `message` → `error` |
-| `RUN_FINISHED` | завершить генератор |
+| `RUN_ERROR` | `message` + `code` → `error` (`PROTOCOL`, текст вида `message (code)`) |
+| `RUN_FINISHED` | завершить генератор; соединение может оставаться открытым |
 
 ### 4.4 SSE-парсер
 
@@ -338,7 +364,11 @@ v1.0-агент — `a2uiRendererCapabilities`, v0.9-агент — `a2uiClientC
 - некорректный JSON в отдельном событии не рвёт поток: событие пропускается,
   в UI уходит предупреждение;
 - `AbortController` прерывает чтение; таймаут на установку соединения 15 с,
-  на тишину в стриме — 120 с (настраивается константой).
+  на тишину в стриме — 120 с. Таймауты реализованы: соединение —
+  `connectGuard` (15 000 мс), ожидание чанка — `idleTimeoutMs` в `parseSseStream`
+  (120 000 мс, сбрасывается на каждом чанке); при таймауте/обрыве ридер
+  отменяется, ошибка `NETWORK` уходит в интерфейс. В тестах значения задаются
+  короче через `timeouts` у транспорта.
 
 ### 4.5 Ошибки
 
@@ -349,8 +379,8 @@ v1.0-агент — `a2uiRendererCapabilities`, v0.9-агент — `a2uiClientC
 | `AUTH_REQUIRED` | HTTP 401/403 | открыть `AuthModal`; после сохранения повторить один раз тот запрос, который его вызвал (пробу карточки или последнюю отправку) |
 | `NETWORK` | fetch/сеть/таймаут | баннер с «Повторить» |
 | `PROTOCOL` | JSON-RPC error, невалидный SSE | баннер, лог в консоль |
-| `RENDER` | `MessageProcessor` вернул ошибки | баннер поверх канваса, поверхность остаётся |
-| `UNKNOWN` | всё остальное | баннер |
+| `RENDER` | `MessageProcessor` вернул структурированные ошибки (`{version, error:{code,message}}`) | баннер поверх канваса «`code: message`», поверхность остаётся |
+| `UNKNOWN` | всё остальное | баннер; объекты сериализуются в JSON, а не `[object Object]` |
 
 Токен не попадает в `console.log`. Заголовки авторизации не логируются.
 
@@ -378,8 +408,14 @@ new MessageProcessor<ReactCatalogComponent>(
   `<A2uiSurface surface={surface} key={surface.id}/>`;
 - `reset()` создаёт новый `MessageProcessor` (старый `model.dispose()`), очищает
   поверхности и `threadId` AG-UI;
-- объявляемая версия — v0.9; входящие payload'ы v0.8/v0.9/v0.9.1/v1.0 принимаются
-  зарегистрированными каталогами.
+- объявляемые capabilities — `"1.0"`, `"v0.9.1"` и `"v0.9"` (у v0.9/v0.9.1 один и
+  тот же `catalogId`); входящие payload'ы v0.8/v0.9/v0.9.1/v1.0 принимаются
+  зарегистрированными каталогами (v0.8 — legacy, в capabilities не объявляется);
+- при `dispatchAction` к `ActionPayload` добавляется `protocolVersion` поверхности,
+  чтобы A2A-транспорт отправил действие с версией wire-формата (`1.0` или `v0.9`);
+  в исходящий `action` это поле не попадает;
+- `inlineCatalogs` не отправляется: собственных каталогов у рендерера нет; агент
+  может объявить `acceptsInlineCatalogs`, но мы его не используем.
 
 ### 5.2 Каталог и фоллбэк
 
@@ -502,15 +538,18 @@ interface OriginConfig {
 Unit-тесты проверяют **состояние процессора и чистые функции**, а не отрендеренный HTML:
 `A2uiSurface` требует клиентского React-рендера и в happy-dom падает на манипуляциях
 с DOM (`removeChild`, custom elements) — проверено пробным прогоном. HTML-проверки
-вынесены в e2e, где работает настоящий Chrome. Всего 95 unit-тестов в 12 файлах.
+вынесены в e2e, где работает настоящий Chrome. Всего 139 unit-тестов в 14 файлах.
 
 1. `sse.test.ts`: разрывы чанков внутри строки, CRLF, многострочный `data:`,
-   комментарии, `[DONE]`, битый JSON, abort.
+   комментарии, `[DONE]`, битый JSON, abort, idle-таймаут.
 2. `a2a.test.ts`: извлечение из `task`/`message`/`status-update`/`artifact-update`,
    `data`-part массивом и объектом, `text`/`error` части, JSON-RPC error,
-   фоллбэк `message/stream` → `message/send`.
-3. `agui.test.ts`: `ACTIVITY_SNAPSHOT` + `a2ui-surface`, legacy `CUSTOM`, `RUN_ERROR`,
-   `RUN_STARTED` (threadId), `TEXT_MESSAGE_CONTENT`.
+   `DataPart.data` объектом (не массивом), `X-A2A-Extensions` с v1.0 и v0.9,
+   HTTP 200 + JSON-RPC error, фоллбэк `message/stream` → `message/send`, таймауты.
+3. `agui.test.ts`: `ACTIVITY_SNAPSHOT` + `a2ui-surface` (`messageId`, `replace`,
+   строгий массив), `ACTIVITY_DELTA` JSON Patch, legacy `CUSTOM`, `RUN_ERROR` с
+   `code`, `RUN_STARTED` (threadId), `RUN_FINISHED` (терминал), `TEXT_MESSAGE_CONTENT`,
+   таймауты.
 4. `detect.test.ts`: 200 + валидная карточка, 401, 403, HTML вместо JSON, legacy-путь,
    сохранённая конфигурация, JSON-документ, TTL memo (fake `chrome.storage.session`).
 5. `storage.test.ts`: roundtrip настроек по origin, построение auth-заголовков.
@@ -526,7 +565,8 @@ Unit-тесты проверяют **состояние процессора и 
    с сохранением исходного id, известный тип не меняется, исходные свойства
    попадают в Markdown-JSON, суффикс `__` наращивается при конфликте id,
    legacy v0.8-форма обрабатывается и остаётся в v0.8-форме.
-8. `serialize.test.ts`: тело A2A (`DataPart`) и AG-UI (`forwardedProps`) для действия.
+8. Тела запросов A2A (`DataPart`) и AG-UI (`forwardedProps`) для действия
+   проверяются в `a2a.test.ts` и `agui.test.ts`.
 
 ### 9.2 Мок-агент (`mock/server.ts`, Node http, без зависимостей)
 
@@ -542,7 +582,7 @@ Unit-тесты проверяют **состояние процессора и 
 | `GET /page`, `GET /plain` | HTML-страница-заглушка |
 | `GET /.well-known/agent-card.json` | карточка с `url: http://localhost:<port>/a2a` и расширением v0.9; при `AUTH_REQUIRED` без `Authorization` → 401; при `NO_CARD` → 404 |
 | `POST /a2a` | JSON-RPC: `message/stream` → SSE `status-update` с DataPart; `message/send` → одиночный JSON; без токена при `AUTH_REQUIRED` → 401 |
-| `POST /agui` | SSE: `RUN_STARTED`, `ACTIVITY_SNAPSHOT` (`a2ui-surface`), `TEXT_MESSAGE_CONTENT`, `RUN_FINISHED`; на `forwardedProps.a2uiAction` — новый `ACTIVITY_SNAPSHOT`; при `NO_CARD` тот же обработчик висит на `POST /plain` |
+| `POST /agui` | SSE: `RUN_STARTED`, `ACTIVITY_SNAPSHOT` (`a2ui-surface`), `TEXT_MESSAGE_CONTENT`, `RUN_FINISHED`; форма v1.0 отдаётся тем же `ACTIVITY_SNAPSHOT` (без `CUSTOM`); на `forwardedProps.a2uiAction` — текст несколькими дельтами; при `NO_CARD` тот же обработчик висит на `POST /plain` |
 | `POST /plain` (только `NO_CARD`) | AG-UI-эндпоинт для ручного запуска; текст со словом «таблиц» отдаёт неизвестный компонент |
 | `GET /json` | статический A2UI JSON (для детекта JSON-документа) |
 | `GET /state` | счётчики полученных действий и последнее действие (для e2e) |
@@ -557,7 +597,7 @@ iframe, поэтому locators идут через `page.frameLocator("#a2ui-vi
 ручного запуска есть хелпер `forceMount(page)`, дергающий `FORCE_MOUNT` через
 service worker.
 
-Сценарии (10 тестов, все проходят):
+Сценарии (13 тестов, все проходят):
 
 1. `GET /page` → карточка найдена → iframe смонтирован, шапка показывает имя агента,
    после отправки сообщения видна поверхность `main` с текстом агента.
@@ -570,7 +610,8 @@ service worker.
 6. После повтора сценария 5 и перезагрузки модалка не появляется, диалог работает.
 7. `FORCE_MOUNT` на странице без карточки → UI в режиме AG-UI (кнопка `ag-ui`
    `aria-pressed="true"`).
-8. AG-UI: отправка сообщения → поверхность с ответом агента.
+8. AG-UI: отправка сообщения → поверхность с ответом агента; v1.0 форма
+   приходит `ACTIVITY_SNAPSHOT`, а не `CUSTOM`.
 9. Клик по `Button` в поверхности → мок зафиксировал действие `submit` в `/state`,
    UI показал подтверждение.
 10. Неизвестный компонент (`DataTable`) → карточка-заглушка с именем типа и JSON
@@ -579,10 +620,10 @@ service worker.
 ### 9.4 Приёмочные критерии
 
 - `bun run build` даёт загружаемый `dist` (расширение грузится без ошибок).
-- Все unit-тесты проходят одним прогоном `bun run test` (95 тестов).
+- Все unit-тесты проходят одним прогоном `bun run test` (139 тестов).
 - Все e2e-сценарии §9.3 проходят на мок-агенте.
 - Автодетект, 401-флоу, мемоизация детекта, ручной запуск, оба протокола,
-  действия, фоллбэк — подтверждены e2e (10 тестов).
+  действия, фоллбэк — подтверждены e2e (13 тестов).
 
 ## 10. Безопасность
 
@@ -649,6 +690,8 @@ a2ui-browser/
 │   ├── errors.ts
 │   ├── transport/
 │   │   ├── index.ts               # Transport, factory
+│   │   ├── abort.ts               # connectGuard и таймауты
+│   │   ├── capabilities.ts        # capabilityMetadata (v1.0 + v0.9.1/v0.9)
 │   │   ├── sse.ts
 │   │   ├── a2a.ts
 │   │   ├── agui.ts
@@ -686,3 +729,6 @@ a2ui-browser/
 - Возобновление стрима и восстановление состояния поверхности после F5.
 - Мультиагентные сценарии (несколько поверхностей из разных агентов на одной странице).
 - Локализация UI.
+- Поддержка `inlineCatalogs` и собственных/кастомных каталогов: рендерер объявляет
+  только официальные basic-каталоги (`1.0`, `v0.9.1`, `v0.9`), `inlineCatalogs`
+  не отправляет.

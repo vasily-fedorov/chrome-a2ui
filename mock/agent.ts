@@ -198,17 +198,6 @@ export function v10SurfaceMessages(): unknown[] {
   ];
 }
 
-export function agUiCustomFrames(messages: unknown[]): string[] {
-  const frames = [
-    `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,
-  ];
-  for (const message of messages) {
-    frames.push(`data: ${JSON.stringify({ type: "CUSTOM", name: "a2ui", value: message })}\n\n`);
-  }
-  frames.push(`data: ${JSON.stringify({ type: "RUN_FINISHED", threadId: "mock-thread", runId: "mock-run" })}\n\n`);
-  return frames;
-}
-
 export function capabilityErrorFrames(): string[] {
   return [
     `data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "mock-thread", runId: "mock-run" })}\n\n`,

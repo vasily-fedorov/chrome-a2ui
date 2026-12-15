@@ -20,6 +20,11 @@ const ACTION = {
   context: { id: 3 },
 };
 
+const CLIENT_CAPS = {
+  "v0.9": { supportedCatalogIds: [V09] },
+  "v0.9.1": { supportedCatalogIds: [V09] },
+};
+
 test("ключ операций и activityType соответствуют протоколу", () => {
   expect(AGUI_OPERATIONS_KEY).toBe("a2ui" + "_" + "operations");
   expect(A2UI_ACTIVITY_TYPE).toBe("a2ui-surface");
@@ -34,7 +39,7 @@ test("buildAgUiBody: текстовый ввод", () => {
   expect(body.context).toEqual([{ description: "a2ui_supported", value: "true" }]);
   expect(typeof body.runId).toBe("string");
   expect(body.forwardedProps.a2uiRendererCapabilities).toEqual({ "1.0": { supportedCatalogIds: [V10] } });
-  expect(body.forwardedProps.a2uiClientCapabilities).toEqual({ "v0.9": { supportedCatalogIds: [V09] } });
+  expect(body.forwardedProps.a2uiClientCapabilities).toEqual(CLIENT_CAPS);
 });
 
 test("buildAgUiBody: действие уходит в forwardedProps, messages пуст", () => {
@@ -44,25 +49,45 @@ test("buildAgUiBody: действие уходит в forwardedProps, messages �
   expect(body.forwardedProps.a2uiAction.surfaceId).toBe(ACTION.surfaceId);
   expect(body.forwardedProps.a2uiAction.name).toBe(ACTION.name);
   expect(body.forwardedProps.a2uiRendererCapabilities).toEqual({ "1.0": { supportedCatalogIds: [V10] } });
-  expect(body.forwardedProps.a2uiClientCapabilities).toEqual({ "v0.9": { supportedCatalogIds: [V09] } });
+  expect(body.forwardedProps.a2uiClientCapabilities).toEqual(CLIENT_CAPS);
+});
+
+test("buildAgUiBody: protocolVersion не утекает в a2uiAction", () => {
+  const body = buildAgUiBody(
+    { kind: "action", action: { ...ACTION, protocolVersion: "v0.9" } },
+    { threadId: "t1", capabilities: CAPABILITIES },
+  ) as any;
+  expect(body.forwardedProps.a2uiAction.protocolVersion).toBeUndefined();
+  expect(body.forwardedProps.a2uiAction.userAction).toEqual(ACTION);
 });
 
 test("agUiEventToMessages: ACTIVITY_SNAPSHOT с массивом операций", () => {
   const event = {
     type: "ACTIVITY_SNAPSHOT",
+    messageId: "a2ui-surface-s",
     activityType: A2UI_ACTIVITY_TYPE,
     content: { [AGUI_OPERATIONS_KEY]: [{ createSurface: { surfaceId: "s" } }] },
   };
   expect(agUiEventToMessages(event)).toEqual([{ createSurface: { surfaceId: "s" } }]);
 });
 
-test("agUiEventToMessages: одна операция объектом тоже принимается", () => {
+test("agUiEventToMessages: одиночный объект вместо массива — ошибка протокола", () => {
   const event = {
     type: "ACTIVITY_SNAPSHOT",
+    messageId: "a2ui-surface-s",
     activityType: A2UI_ACTIVITY_TYPE,
     content: { [AGUI_OPERATIONS_KEY]: { createSurface: { surfaceId: "s" } } },
   };
-  expect(agUiEventToMessages(event)).toEqual([{ createSurface: { surfaceId: "s" } }]);
+  expect(() => agUiEventToMessages(event)).toThrow(/массивом/);
+});
+
+test("agUiEventToMessages: ACTIVITY_SNAPSHOT без messageId — ошибка протокола", () => {
+  const event = {
+    type: "ACTIVITY_SNAPSHOT",
+    activityType: A2UI_ACTIVITY_TYPE,
+    content: { [AGUI_OPERATIONS_KEY]: [] },
+  };
+  expect(() => agUiEventToMessages(event)).toThrow(/messageId/);
 });
 
 test("agUiEventToMessages: legacy CUSTOM name=a2ui", () => {
@@ -78,26 +103,33 @@ test("agUiEventToMessages: чужие события игнорируются", 
   expect(agUiEventToMessages(null)).toEqual([]);
 });
 
-function sseResponse(frames: unknown[]): Response {
+function sseResponse(frames: unknown[], close = true): Response {
   const enc = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const frame of frames) controller.enqueue(enc.encode(`data: ${JSON.stringify(frame)}\n\n`));
-      controller.close();
+      if (close) controller.close();
     },
   });
   return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
+function snapshot(ops: unknown[], options: { messageId?: string; replace?: boolean } = {}) {
+  const { messageId = "a2ui-surface-mock", replace } = options;
+  return {
+    type: "ACTIVITY_SNAPSHOT",
+    messageId,
+    activityType: A2UI_ACTIVITY_TYPE,
+    content: { [AGUI_OPERATIONS_KEY]: ops },
+    ...(replace === undefined ? {} : { replace }),
+  };
 }
 
 test("AgUiTransport запоминает threadId из RUN_STARTED и отдаёт поверхности", async () => {
   const fetchImpl = (async () =>
     sseResponse([
       { type: "RUN_STARTED", threadId: "server-thread" },
-      {
-        type: "ACTIVITY_SNAPSHOT",
-        activityType: A2UI_ACTIVITY_TYPE,
-        content: { [AGUI_OPERATIONS_KEY]: [{ createSurface: { surfaceId: "s" } }] },
-      },
+      snapshot([{ createSurface: { surfaceId: "s" } }], { replace: true }),
       { type: "TEXT_MESSAGE_CONTENT", delta: "думаю" },
       { type: "RUN_FINISHED" },
     ])) as unknown as typeof fetch;
@@ -113,14 +145,160 @@ test("AgUiTransport запоминает threadId из RUN_STARTED и отдаё
   ]);
 });
 
-test("AgUiTransport: RUN_ERROR даёт PROTOCOL", async () => {
+test("AgUiTransport: RUN_FINISHED завершает поток, даже если соединение не закрыто", async () => {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "t" })}\n\n`));
+      controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "RUN_FINISHED" })}\n\n`));
+      controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: "TEXT_MESSAGE_CONTENT", delta: "позже" })}\n\n`));
+    },
+  });
   const fetchImpl = (async () =>
-    sseResponse([{ type: "RUN_ERROR", message: "сломалось" }])) as unknown as typeof fetch;
+    new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } })) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events).toEqual([]);
+}, 3000);
+
+test("AgUiTransport: RUN_ERROR сохраняет code и текст", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([{ type: "RUN_ERROR", message: "сломалось", code: "a2ui_invalid_block" }])) as unknown as typeof fetch;
   const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
   const events: any[] = [];
   for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
   expect(events[0].kind).toBe("error");
   expect(events[0].error.code).toBe("PROTOCOL");
+  expect(events[0].error.message).toContain("сломалось");
+  expect(events[0].error.message).toContain("a2ui_invalid_block");
+});
+
+test("AgUiTransport: RUN_ERROR без code не добавляет скобок", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([{ type: "RUN_ERROR", message: "сломалось" }])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events[0].error.message).toBe("сломалось");
+});
+
+test("AgUiTransport: replace:false с тем же messageId игнорируется", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      snapshot([{ createSurface: { surfaceId: "first" } }]),
+      snapshot([{ createSurface: { surfaceId: "second" } }]),
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events).toEqual([
+    { kind: "messages", messages: [{ createSurface: { surfaceId: "first" } }] },
+  ]);
+});
+
+test("AgUiTransport: replace:true с тем же messageId применяется заново", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      snapshot([{ deleteSurface: { surfaceId: "s" } }], { replace: true }),
+      snapshot([{ createSurface: { surfaceId: "s" } }], { replace: true }),
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events).toEqual([
+    { kind: "messages", messages: [{ deleteSurface: { surfaceId: "s" } }] },
+    { kind: "messages", messages: [{ createSurface: { surfaceId: "s" } }] },
+  ]);
+});
+
+test("AgUiTransport: одиночный объект в ACTIVITY_SNAPSHOT даёт ошибку, не тихую подмену", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      {
+        type: "ACTIVITY_SNAPSHOT",
+        messageId: "a2ui-surface-s",
+        activityType: A2UI_ACTIVITY_TYPE,
+        content: { [AGUI_OPERATIONS_KEY]: { createSurface: { surfaceId: "s" } } },
+        replace: true,
+      },
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events).toHaveLength(1);
+  expect(events[0].kind).toBe("error");
+  expect(events[0].error.code).toBe("PROTOCOL");
+  expect(events[0].error.message).toContain("массивом");
+});
+
+test("AgUiTransport: ACTIVITY_DELTA добавляет операцию через JSON Patch и отдаёт только новую", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      snapshot([{ createSurface: { surfaceId: "s" } }], { replace: true }),
+      {
+        type: "ACTIVITY_DELTA",
+        messageId: "a2ui-surface-mock",
+        activityType: A2UI_ACTIVITY_TYPE,
+        patch: [
+          {
+            op: "add",
+            path: `/${AGUI_OPERATIONS_KEY}/-`,
+            value: { updateComponents: { surfaceId: "s", components: [] } },
+          },
+        ],
+      },
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events).toEqual([
+    { kind: "messages", messages: [{ createSurface: { surfaceId: "s" } }] },
+    { kind: "messages", messages: [{ updateComponents: { surfaceId: "s", components: [] } }] },
+  ]);
+});
+
+test("AgUiTransport: ACTIVITY_DELTA, меняющая применённую операцию, даёт ошибку", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      snapshot([{ createSurface: { surfaceId: "s" } }], { replace: true }),
+      {
+        type: "ACTIVITY_DELTA",
+        messageId: "a2ui-surface-mock",
+        activityType: A2UI_ACTIVITY_TYPE,
+        patch: [{ op: "replace", path: `/${AGUI_OPERATIONS_KEY}/0`, value: { deleteSurface: { surfaceId: "s" } } }],
+      },
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  const errors = events.filter((e) => e.kind === "error");
+  expect(errors).toHaveLength(1);
+  expect(errors[0].error.code).toBe("PROTOCOL");
+  expect(errors[0].error.message).toContain("уже применённой");
+});
+
+test("AgUiTransport: ACTIVITY_DELTA для неизвестной activity даёт ошибку", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      {
+        type: "ACTIVITY_DELTA",
+        messageId: "unknown",
+        activityType: A2UI_ACTIVITY_TYPE,
+        patch: [{ op: "add", path: `/${AGUI_OPERATIONS_KEY}/-`, value: {} }],
+      },
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({ endpoint: "http://a.test/agui", headers: {}, capabilities: CAPABILITIES, fetchImpl });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events[0].kind).toBe("error");
+  expect(events[0].error.message).toContain("неизвестной activity");
 });
 
 test("AgUiTransport: 401 даёт AUTH_REQUIRED", async () => {
@@ -142,6 +320,43 @@ test("AgUiTransport: не-SSE ответ даёт PROTOCOL", async () => {
   for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
   expect(events[0].error.code).toBe("PROTOCOL");
 });
+
+test("AgUiTransport: таймаут соединения даёт NETWORK", async () => {
+  const fetchImpl = ((_url: unknown, init?: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as unknown as typeof fetch;
+  const transport = new AgUiTransport({
+    endpoint: "http://a.test/agui",
+    headers: {},
+    capabilities: CAPABILITIES,
+    fetchImpl,
+    timeouts: { connectMs: 30 },
+  });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events[0].kind).toBe("error");
+  expect(events[0].error.code).toBe("NETWORK");
+  expect(events[0].error.message).toContain("таймаут соединения");
+}, 3000);
+
+test("AgUiTransport: idle-таймаут потока даёт NETWORK", async () => {
+  const stream = new ReadableStream<Uint8Array>({ start() {} });
+  const fetchImpl = (async () =>
+    new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } })) as unknown as typeof fetch;
+  const transport = new AgUiTransport({
+    endpoint: "http://a.test/agui",
+    headers: {},
+    capabilities: CAPABILITIES,
+    fetchImpl,
+    timeouts: { idleMs: 30 },
+  });
+  const events: any[] = [];
+  for await (const event of transport.send({ kind: "text", text: "hi" })) events.push(event);
+  expect(events[0].kind).toBe("error");
+  expect(events[0].error.code).toBe("NETWORK");
+  expect(events[0].error.message).toContain("таймаут потока");
+}, 3000);
 
 test("createTransport выбирает реализацию по протоколу", () => {
   const fetchImpl = (async () => new Response("")) as unknown as typeof fetch;

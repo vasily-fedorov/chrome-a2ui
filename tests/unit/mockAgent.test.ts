@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
   A2UI_OPERATIONS_KEY,
-  agUiCustomFrames,
   capabilityErrorFrames,
   hasA2uiCapabilities,
   v10SurfaceMessages,
@@ -92,12 +91,16 @@ test("v1.0 поверхность: deleteSurface + createSurface с компон
   expect(messages[1].createSurface.components.length).toBeGreaterThan(3);
 });
 
-test("AG-UI CUSTOM кадры: по одному событию на операцию", () => {
-  const frames = agUiCustomFrames(v10SurfaceMessages());
+test("AG-UI кадры формы: ACTIVITY_SNAPSHOT с массивом операций, без CUSTOM", () => {
+  const frames = agUiSseFrames(v10SurfaceMessages());
   const parsed = frames.map((frame) => JSON.parse(frame.slice(6)));
   const customs = parsed.filter((event) => event.type === "CUSTOM");
-  expect(customs).toHaveLength(2);
-  expect(customs.every((event) => event.name === "a2ui")).toBe(true);
+  expect(customs).toHaveLength(0);
+  const snapshots = parsed.filter((event) => event.type === "ACTIVITY_SNAPSHOT");
+  expect(snapshots).toHaveLength(1);
+  expect(snapshots[0].activityType).toBe("a2ui-surface");
+  expect(snapshots[0].replace).toBe(true);
+  expect(Array.isArray(snapshots[0].content[A2UI_OPERATIONS_KEY])).toBe(true);
   expect(parsed[0].type).toBe("RUN_STARTED");
   expect(parsed.at(-1).type).toBe("RUN_FINISHED");
 });

@@ -108,3 +108,16 @@ test("toAppError сохраняет AppError и оборачивает проч�
   expect(wrapped.code).toBe("UNKNOWN");
   expect(wrapped.message).toBe("boom");
 });
+
+test("toAppError: структурированная ошибка рендерера не даёт [object Object]", () => {
+  const err = toAppError({ version: "v0.9", error: { code: "VALIDATION_FAILED", message: "Invalid v0.9 message" } });
+  expect(err.code).toBe("RENDER");
+  expect(err.message).toBe("VALIDATION_FAILED: Invalid v0.9 message");
+  expect(err.message).not.toContain("[object Object]");
+});
+
+test("toAppError: объект без message сериализуется в JSON", () => {
+  const err = toAppError({ code: 42, detail: { x: 1 } });
+  expect(err.message).not.toContain("[object Object]");
+  expect(err.message).toContain("42");
+});

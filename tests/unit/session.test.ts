@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { A2uiSession } from "../../src/a2ui/session";
-import { CATALOG_IDS, KNOWN_TYPES, V09_CATALOG_ID } from "../../src/a2ui/catalogs";
+import { CATALOG_IDS, KNOWN_TYPES, V09_CATALOG_ID, V10_CATALOG_ID } from "../../src/a2ui/catalogs";
 
 const V08 = "https://a2ui.org/specification/v0_8/standard_catalog_definition.json";
 const V10 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
@@ -102,6 +102,7 @@ test("dispatchAction доходит до onAction", async () => {
   expect(actions[0].surfaceId).toBe("s1");
   expect(actions[0].sourceComponentId).toBe("root");
   expect(actions[0].context).toEqual({ n: 1 });
+  expect(actions[0].protocolVersion).toBe("v0.9");
 });
 
 test("deleteSurface убирает поверхность", () => {
@@ -121,10 +122,12 @@ test("reset очищает поверхности", () => {
   expect(session.surfaces()).toHaveLength(0);
 });
 
-test("capabilities объявляют каталог v0.9", () => {
+test("capabilities объявляют каталоги v1.0, v0.9.1 и v0.9", () => {
   const { session } = makeSession();
   const caps = session.capabilities() as any;
   expect(caps["v0.9"].supportedCatalogIds).toContain(V09_CATALOG_ID);
+  expect(caps["v0.9.1"].supportedCatalogIds).toContain(V09_CATALOG_ID);
+  expect(caps["1.0"].supportedCatalogIds).toContain(V10_CATALOG_ID);
 });
 
 test("невалидное сообщение не роняет сессию", () => {

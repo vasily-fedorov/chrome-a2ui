@@ -37,11 +37,13 @@ export const V10_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basi
  */
 export interface RendererCapabilities {
   "1.0": { supportedCatalogIds: string[] };
+  "v0.9.1": { supportedCatalogIds: string[] };
   "v0.9": { supportedCatalogIds: string[] };
 }
 
 export const CAPABILITIES: RendererCapabilities = {
   "1.0": { supportedCatalogIds: [V10_CATALOG_ID] },
+  "v0.9.1": { supportedCatalogIds: [V09_CATALOG_ID] },
   "v0.9": { supportedCatalogIds: [V09_CATALOG_ID] },
 };
 

@@ -5,7 +5,6 @@ import {
   actionTextFrames,
   actionTurnMessages,
   agentCard,
-  agUiCustomFrames,
   agUiSseFrames,
   capabilityErrorFrames,
   firstTurnMessages,
@@ -168,7 +167,7 @@ const server = createServer(async (req, res) => {
       ? body.messages.map((m: any) => String(m?.content ?? "")).join(" ")
       : "";
     if (!action && /форм/i.test(text)) {
-      sse(res, agUiCustomFrames(v10SurfaceMessages()));
+      sse(res, agUiSseFrames(v10SurfaceMessages()));
       return;
     }
     if (action) {

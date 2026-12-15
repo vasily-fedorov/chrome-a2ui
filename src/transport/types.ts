@@ -13,6 +13,7 @@ export interface ActionPayload {
   sourceComponentId: string;
   timestamp: string;
   context: Record<string, unknown>;
+  protocolVersion?: string;
   [key: string]: unknown;
 }
 

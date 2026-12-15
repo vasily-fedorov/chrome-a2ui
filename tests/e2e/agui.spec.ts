@@ -25,7 +25,7 @@ test("AG-UI поверхность рендерится после отправ�
   });
 });
 
-test("AG-UI v1.0 поверхность (CUSTOM a2ui) рендерится", async ({ page }) => {
+test("AG-UI v1.0 поверхность (ACTIVITY_SNAPSHOT) рендерится", async ({ page }) => {
   await page.goto("http://localhost:8789/plain");
   await forceMount(page);
 

@@ -65,3 +65,8 @@ test("parseSseStream прерывается по уже отменённому �
   const iterator = parseSseStream(stream, controller.signal);
   await expect(iterator.next()).rejects.toThrow();
 });
+test("parseSseStream: idle-таймаут при молчащем потоке", async () => {
+  const stream = new ReadableStream<Uint8Array>({ start() {} });
+  const iterator = parseSseStream(stream, { idleTimeoutMs: 20 });
+  await expect(iterator.next()).rejects.toThrow(/таймаут потока/);
+}, 2000);

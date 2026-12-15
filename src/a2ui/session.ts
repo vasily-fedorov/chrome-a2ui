@@ -19,6 +19,7 @@ export interface SessionOptions {
 interface ProcessorLike {
   processMessages(payload: unknown): void;
   getSurfaces(): ReadonlyMap<string, AnySurface>;
+  getSurface(id: string): { protocolVersion?: string } | undefined;
   getRendererCapabilities(options: { versions: string[] }): unknown;
   model: { dispose(): void };
 }
@@ -35,7 +36,10 @@ export class A2uiSession {
   private createProcessor(): ProcessorLike {
     return new MessageProcessor(
       CATALOGS as never,
-      (action: ActionPayload) => this.options.onAction(action),
+      (action: ActionPayload) => {
+        const version = this.processor?.getSurface(action.surfaceId)?.protocolVersion;
+        this.options.onAction(version ? { ...action, protocolVersion: version } : action);
+      },
       {
         reportErrorsOnly: true,
         errorHandler: (error: unknown) => this.options.onError(error),
