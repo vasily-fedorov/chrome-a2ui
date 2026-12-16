@@ -107,3 +107,63 @@ test("threadId и история диалога переживают перез�
   expect(last.messages![1]!.content).toContain("Mock A2UI Agent");
   expect(last.messages![2]).toMatchObject({ role: "user", content: "ещё раз" });
 });
+
+test("во время ответа агента виден индикатор загрузки", async ({ page }) => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("http://localhost:8789/plain", async (route) => {
+    if (route.request().method() === "POST") {
+      await gate;
+      await route.continue();
+    } else {
+      await route.continue();
+    }
+  });
+
+  await page.goto("http://localhost:8789/plain");
+  await forceMount(page);
+  const app = appFrame(page);
+  await app.locator('[data-a2ui-input="1"]').fill("привет");
+  await app.locator('[data-action="send"]').click();
+
+  await expect(app.locator('[data-a2ui-loading="1"]')).toBeVisible();
+  await expect(app.locator('[data-a2ui-streaming="1"]')).toBeVisible();
+  await expect(app.locator('[data-action="send"]')).toBeDisabled();
+
+  release();
+  await expect(app.locator('[data-a2ui-surface="main"]')).toBeVisible({ timeout: 20_000 });
+  await expect(app.locator('[data-a2ui-loading="1"]')).toHaveCount(0);
+  await expect(app.locator('[data-action="send"]')).toBeEnabled();
+});
+
+test("Сброс сессии очищает поверхность, историю и threadId", async ({ page }) => {
+  const bodies: { threadId?: string; messages?: unknown[] }[] = [];
+  await page.route("http://localhost:8789/plain", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as { threadId?: string; messages?: unknown[] } | null;
+      if (body) bodies.push(body);
+    }
+    await route.continue();
+  });
+
+  await page.goto("http://localhost:8789/plain");
+  await forceMount(page);
+  const app = appFrame(page);
+  await app.locator('[data-a2ui-input="1"]').fill("привет");
+  await app.locator('[data-action="send"]').click();
+  await expect(app.locator('[data-a2ui-surface="main"]')).toBeVisible({ timeout: 20_000 });
+
+  await app.locator('[data-action="reset"]').click();
+  await expect(app.locator("[data-a2ui-surface]")).toHaveCount(0);
+
+  await app.locator('[data-a2ui-input="1"]').fill("заново");
+  await app.locator('[data-action="send"]').click();
+  await expect(app.locator("[data-a2ui-surface]").first()).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => bodies.length).toBeGreaterThanOrEqual(2);
+
+  const next = bodies[bodies.length - 1]!;
+  expect(next.messages).toHaveLength(1);
+  expect(next.threadId).not.toBe(bodies[0]!.threadId);
+});

@@ -49,6 +49,8 @@ export function App(props: AppProps): React.ReactElement {
   const endpointRef = React.useRef(endpoint);
   const lastInput = React.useRef<OutgoingInput | undefined>(undefined);
   const historyRef = React.useRef<ChatMessage[]>(props.history ?? []);
+  // Номер запуска: сброс/смена протокола гасят ответы прерванного потока.
+  const runToken = React.useRef(0);
 
   const ensureSession = (): A2uiSession => {
     if (!sessionRef.current) {
@@ -139,21 +141,26 @@ export function App(props: AppProps): React.ReactElement {
 
   const send = async (input: OutgoingInput): Promise<void> => {
     lastInput.current = input;
+    const token = ++runToken.current;
     const session = ensureSession();
     const transport = ensureTransport();
     dispatch({ type: "setStreaming", value: true });
     dispatch({ type: "clearError" });
     try {
       for await (const event of transport.send(input)) {
+        if (token !== runToken.current) return;
         handleEvent(event, session);
       }
     } catch (error) {
+      if (token !== runToken.current) return;
       const appError = toAppError(error);
       dispatch({ type: "setError", error: { code: appError.code, message: appError.message } });
     } finally {
-      dispatch({ type: "setStreaming", value: false });
-      syncSurfaces(session);
-      rememberThreadId(transport.threadId);
+      if (token === runToken.current) {
+        dispatch({ type: "setStreaming", value: false });
+        syncSurfaces(session);
+        rememberThreadId(transport.threadId);
+      }
     }
   };
 
@@ -168,6 +175,7 @@ export function App(props: AppProps): React.ReactElement {
       // Another endpoint is another agent: its dialog starts a new thread.
       ...(endpointChanged ? { threadId: undefined } : {}),
     });
+    runToken.current += 1;
     transportRef.current = undefined;
     if (endpointChanged) clearHistory();
     dispatch({ type: "closeAuth" });
@@ -177,20 +185,25 @@ export function App(props: AppProps): React.ReactElement {
 
   const changeProtocol = (protocol: Protocol): void => {
     dispatch({ type: "setProtocol", protocol });
+    runToken.current += 1;
     transportRef.current?.abort();
     transportRef.current = undefined;
     persistPatch({ protocol, force: true });
   };
 
   const reset = (): void => {
+    // "Сброс сессии" гасит текущий поток и открывает новый диалог: новая
+    // поверхность, пустая история и новый threadId у следующего сообщения.
+    runToken.current += 1;
     transportRef.current?.abort();
     transportRef.current = undefined;
     sessionRef.current?.reset();
     sessionRef.current = undefined;
     setSurfaces([]);
     dispatch({ type: "setSurfaces", surfaceIds: [] });
+    dispatch({ type: "setStreaming", value: false });
+    dispatch({ type: "clearStatus" });
     dispatch({ type: "clearError" });
-    // "Сброс" starts a new dialog: the next message opens a fresh thread.
     if (config?.threadId !== undefined) persistPatch({ threadId: undefined });
     clearHistory();
   };
@@ -223,6 +236,7 @@ export function App(props: AppProps): React.ReactElement {
         surfaceIds: state.surfaceIds,
         error: state.error,
         status: state.status,
+        loading: state.streaming,
         onDismissError: () => dispatch({ type: "clearError" }),
         children: (id: string) => {
           const surface = surfaceById.get(id);

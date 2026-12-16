@@ -20,6 +20,7 @@ export type AppAction =
   | { type: "appendStatus"; text: string }
   | { type: "setError"; error: { code: ErrorCode; message: string } }
   | { type: "clearError" }
+  | { type: "clearStatus" }
   | { type: "setSurfaces"; surfaceIds: string[] }
   | { type: "openAuth" }
   | { type: "closeAuth" };
@@ -58,6 +59,8 @@ export function reduce(state: AppState, action: AppAction): AppState {
       };
     case "clearError":
       return { ...state, error: undefined };
+    case "clearStatus":
+      return { ...state, status: "" };
     case "setSurfaces":
       return { ...state, surfaceIds: action.surfaceIds };
     case "openAuth":

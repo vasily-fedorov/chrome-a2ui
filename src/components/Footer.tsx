@@ -1,5 +1,6 @@
 import React from "react";
 import { Button } from "./ui/Button";
+import { Spinner } from "./ui/Spinner";
 import { Textarea } from "./ui/Textarea";
 
 export interface FooterProps {
@@ -33,6 +34,11 @@ export function Footer({ disabled, onSend }: FooterProps): React.ReactElement {
         }
       },
     }),
-    React.createElement(Button, { onClick: submit, disabled, "data-action": "send" }, "Отправить"),
+    React.createElement(
+      Button,
+      { onClick: submit, disabled, "data-action": "send" },
+      disabled ? React.createElement(Spinner, { className: "h-3 w-3" }) : null,
+      disabled ? "Ждём ответ…" : "Отправить",
+    ),
   );
 }

@@ -1,9 +1,11 @@
 import React from "react";
+import { Spinner } from "./ui/Spinner";
 
 export interface CanvasProps {
   surfaceIds: string[];
   error?: { code: string; message: string };
   status: string;
+  loading?: boolean;
   children: (surfaceId: string) => React.ReactNode;
   onDismissError(): void;
 }
@@ -12,12 +14,25 @@ export function Canvas({
   surfaceIds,
   error,
   status,
+  loading,
   children,
   onDismissError,
 }: CanvasProps): React.ReactElement {
   return React.createElement(
     "main",
     { className: "flex-1 overflow-auto px-4 py-3", "data-a2ui-canvas": "1" },
+    loading
+      ? React.createElement(
+          "div",
+          {
+            "data-a2ui-loading": "1",
+            role: "status",
+            className: "mb-3 flex items-center gap-2 text-sm opacity-70",
+          },
+          React.createElement(Spinner, null),
+          "Агент готовит ответ…",
+        )
+      : null,
     error
       ? React.createElement(
           "div",

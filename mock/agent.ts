@@ -175,7 +175,7 @@ export function v10SurfaceMessages(): unknown[] {
           {
             id: "order_col",
             component: "Column",
-            children: ["order_title", "order_sub", "order_dv", "client_field"],
+            children: ["order_title", "order_sub", "order_dv", "client_field", "order_submit"],
           },
           { id: "order_title", component: "Text", text: "Заказ", variant: "body" },
           {
@@ -192,6 +192,13 @@ export function v10SurfaceMessages(): unknown[] {
             value: { "@path": "/order/client" },
             placeholder: "Название хозяйства",
           },
+          {
+            id: "order_submit",
+            component: "Button",
+            child: "order_submit_label",
+            action: { event: { name: "submit", context: { client: { "@path": "/order/client" } } } },
+          },
+          { id: "order_submit_label", component: "Text", text: "Оформить", variant: "caption" },
         ],
       },
     },
