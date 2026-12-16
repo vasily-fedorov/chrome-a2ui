@@ -3,9 +3,9 @@ import { A2uiSurface, MarkdownContext } from "@a2ui/react/v0_9";
 import { renderMarkdown } from "@a2ui/markdown-it";
 import { A2uiSession, type AnySurface } from "../a2ui/session";
 import { toAppError } from "../errors";
-import { authHeaders, writeConfig, type AuthConfig, type OriginConfig } from "../storage";
+import { authHeaders, writeConfig, writeHistory, type AuthConfig, type OriginConfig } from "../storage";
 import { createTransport } from "../transport";
-import type { InboundEvent, OutgoingInput, Protocol, Transport } from "../transport/types";
+import type { ChatMessage, InboundEvent, OutgoingInput, Protocol, Transport } from "../transport/types";
 import { AuthModal } from "./AuthModal";
 import { Canvas } from "./Canvas";
 import { Footer } from "./Footer";
@@ -21,6 +21,8 @@ export interface AppProps {
   pageUrl?: string;
   protocol: Protocol;
   authRequired?: boolean;
+  /** История диалога AG-UI, сохранённая с прошлой загрузки. */
+  history?: ChatMessage[];
   fetchImpl?: typeof fetch;
 }
 
@@ -46,6 +48,7 @@ export function App(props: AppProps): React.ReactElement {
   const transportRef = React.useRef<Transport | undefined>(undefined);
   const endpointRef = React.useRef(endpoint);
   const lastInput = React.useRef<OutgoingInput | undefined>(undefined);
+  const historyRef = React.useRef<ChatMessage[]>(props.history ?? []);
 
   const ensureSession = (): A2uiSession => {
     if (!sessionRef.current) {
@@ -70,6 +73,11 @@ export function App(props: AppProps): React.ReactElement {
         headers: authHeaders(config?.auth ?? { type: "none" }),
         capabilities: ensureSession().capabilities(),
         threadId: config?.threadId,
+        history: historyRef.current,
+        onHistory: (messages) => {
+          historyRef.current = messages;
+          void writeHistory(origin, messages).catch(() => undefined);
+        },
         fetchImpl: props.fetchImpl,
       });
     }
@@ -96,6 +104,12 @@ export function App(props: AppProps): React.ReactElement {
       const appError = toAppError(event.error);
       dispatch({ type: "setError", error: { code: appError.code, message: appError.message } });
     }
+  };
+
+  /** AG-UI держит диалог на клиенте: сброс стирает и историю реплик. */
+  const clearHistory = (): void => {
+    historyRef.current = [];
+    void writeHistory(origin, []).catch(() => undefined);
   };
 
   const persist = (next: OriginConfig): void => {
@@ -155,6 +169,7 @@ export function App(props: AppProps): React.ReactElement {
       ...(endpointChanged ? { threadId: undefined } : {}),
     });
     transportRef.current = undefined;
+    if (endpointChanged) clearHistory();
     dispatch({ type: "closeAuth" });
     if (lastInput.current) void send(lastInput.current);
     else if (typeof location !== "undefined") location.reload();
@@ -177,6 +192,7 @@ export function App(props: AppProps): React.ReactElement {
     dispatch({ type: "clearError" });
     // "Сброс" starts a new dialog: the next message opens a fresh thread.
     if (config?.threadId !== undefined) persistPatch({ threadId: undefined });
+    clearHistory();
   };
 
   React.useEffect(() => () => sessionRef.current?.dispose(), []);

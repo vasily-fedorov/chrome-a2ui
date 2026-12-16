@@ -4,7 +4,7 @@ import "./styles.css";
 import { App } from "./components/App";
 import { lookupAgentCard } from "./detect";
 import { resolveEndpoint } from "./endpoint";
-import { authHeaders, readConfig } from "./storage";
+import { authHeaders, readConfig, readHistory } from "./storage";
 import type { OriginConfig } from "./storage";
 import type { Protocol } from "./transport/types";
 
@@ -25,6 +25,7 @@ function readParams(): Params {
 async function main(): Promise<void> {
   const params = readParams();
   const saved: OriginConfig | undefined = await readConfig(params.origin).catch(() => undefined);
+  const history = await readHistory(params.origin).catch(() => []);
   const protocol = saved?.protocol ?? params.protocol;
 
   const lookup = await lookupAgentCard({
@@ -48,6 +49,7 @@ async function main(): Promise<void> {
       pageUrl: params.href,
       protocol,
       authRequired: lookup.authRequired,
+      history,
     }),
   );
 }

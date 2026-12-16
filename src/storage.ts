@@ -1,4 +1,4 @@
-import type { Protocol } from "./transport/types";
+import type { ChatMessage, Protocol } from "./transport/types";
 
 export interface AuthConfig {
   type: "none" | "bearer" | "apiKey";
@@ -33,8 +33,48 @@ export interface StorageAreaLike {
 
 export const PROBE_TTL_MS = 5 * 60 * 1000;
 
+export const HISTORY_LIMIT = 40;
+
 export function originKey(origin: string): string {
   return `a2ui.origin.${origin}`;
+}
+
+/** Ключ истории диалога AG-UI по origin. */
+export function historyKey(origin: string): string {
+  return `a2ui.history.${origin}`;
+}
+
+export function isChatMessage(value: unknown): value is ChatMessage {
+  if (!value || typeof value !== "object") return false;
+  const message = value as ChatMessage;
+  return (
+    typeof message.id === "string" &&
+    message.id.length > 0 &&
+    (message.role === "user" || message.role === "assistant") &&
+    typeof message.content === "string"
+  );
+}
+
+/**
+ * История диалога AG-UI по origin: в AG-UI её держит клиент, поэтому без неё
+ * перезагрузка оставила бы threadId без реплик.
+ */
+export async function readHistory(
+  origin: string,
+  area: StorageAreaLike = localArea(),
+): Promise<ChatMessage[]> {
+  const key = historyKey(origin);
+  const found = await area.get(key);
+  const value = found[key];
+  return Array.isArray(value) ? value.filter(isChatMessage).slice(-HISTORY_LIMIT) : [];
+}
+
+export async function writeHistory(
+  origin: string,
+  messages: ChatMessage[],
+  area: StorageAreaLike = localArea(),
+): Promise<void> {
+  await area.set({ [historyKey(origin)]: messages.filter(isChatMessage).slice(-HISTORY_LIMIT) });
 }
 
 export function probeKey(origin: string): string {

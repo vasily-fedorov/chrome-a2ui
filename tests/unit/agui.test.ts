@@ -5,6 +5,7 @@ import {
   AgUiTransport,
   agUiEventToMessages,
   buildAgUiBody,
+  surfaceTextFromOperations,
 } from "../../src/transport/agui";
 import { createTransport } from "../../src/transport/index";
 import { CAPABILITIES } from "../../src/a2ui/catalogs";
@@ -124,6 +125,135 @@ function snapshot(ops: unknown[], options: { messageId?: string; replace?: boole
     ...(replace === undefined ? {} : { replace }),
   };
 }
+
+test("buildAgUiBody: история диалога идёт перед новой репликой", () => {
+  const history = [
+    { id: "u1", role: "user", content: "меня зовут Василий" },
+    { id: "a1", role: "assistant", content: "Запомнил." },
+  ] as const;
+  const body = buildAgUiBody(
+    { kind: "text", text: "как меня зовут?" },
+    { threadId: "t1", capabilities: CAPABILITIES, history: [...history], messageId: "u2" },
+  ) as any;
+  expect(body.messages).toEqual([...history, { id: "u2", role: "user", content: "как меня зовут?" }]);
+});
+
+test("surfaceTextFromOperations: текст Text-компонентов в порядке обхода", () => {
+  const text = surfaceTextFromOperations([
+    { createSurface: { surfaceId: "s" } },
+    {
+      updateComponents: {
+        surfaceId: "s",
+        components: [
+          { id: "root", component: "Column", children: ["title", "card"] },
+          { id: "title", component: "Text", text: "Питомцы" },
+          { id: "card", component: "Card", child: "note" },
+          { id: "note", component: "Text", text: { literalString: "Всего 2" } },
+          { id: "btn", component: "Button", child: "btnLabel" },
+          { id: "btnLabel", component: "Text", text: "Обновить" },
+        ],
+      },
+    },
+  ]);
+  expect(text).toBe("Питомцы\nВсего 2\nОбновить");
+});
+
+test("AgUiTransport: ход записывается в историю и уходит в следующем messages", async () => {
+  const seen: any[] = [];
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    seen.push(JSON.parse(String(init?.body)));
+    return sseResponse([
+      { type: "RUN_STARTED", threadId: "t" },
+      { type: "TEXT_MESSAGE_CONTENT", delta: "Запомнил." },
+      snapshot(
+        [
+          {
+            updateComponents: {
+              surfaceId: "s",
+              components: [
+                { id: "root", component: "Text", text: "Готово" },
+              ],
+            },
+          },
+        ],
+        { replace: true },
+      ),
+      { type: "RUN_FINISHED" },
+    ]);
+  }) as unknown as typeof fetch;
+
+  const transport = new AgUiTransport({
+    endpoint: "http://a.test/agui",
+    headers: {},
+    capabilities: CAPABILITIES,
+    fetchImpl,
+  });
+  for await (const _event of transport.send({ kind: "text", text: "Меня зовут Василий" })) void _event;
+
+  expect(transport.dialogHistory().map((message) => message.role)).toEqual(["user", "assistant"]);
+  const answer = transport.dialogHistory()[1]!;
+  expect(answer.content).toContain("Запомнил.");
+  expect(answer.content).toContain("Готово");
+
+  for await (const _event of transport.send({ kind: "text", text: "Как меня зовут?" })) void _event;
+  expect(seen[1].messages).toHaveLength(3);
+  expect(seen[1].messages[0]).toMatchObject({ role: "user", content: "Меня зовут Василий" });
+  expect(seen[1].messages[1]).toMatchObject({ role: "assistant", content: answer.content });
+  expect(seen[1].messages[2]).toMatchObject({ role: "user", content: "Как меня зовут?" });
+});
+
+test("AgUiTransport: RUN_ERROR не записывает ход в историю", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      { type: "TEXT_MESSAGE_CONTENT", delta: "половина" },
+      { type: "RUN_ERROR", message: "сломалось" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({
+    endpoint: "http://a.test/agui",
+    headers: {},
+    capabilities: CAPABILITIES,
+    fetchImpl,
+  });
+  for await (const _event of transport.send({ kind: "text", text: "привет" })) void _event;
+  expect(transport.dialogHistory()).toEqual([]);
+});
+
+test("AgUiTransport: действие не пишет user-реплику, но ответ попадает в историю", async () => {
+  const fetchImpl = (async () =>
+    sseResponse([
+      { type: "TEXT_MESSAGE_CONTENT", delta: "Сохранено" },
+      { type: "RUN_FINISHED" },
+    ])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({
+    endpoint: "http://a.test/agui",
+    headers: {},
+    capabilities: CAPABILITIES,
+    fetchImpl,
+  });
+  for await (const _event of transport.send({ kind: "action", action: ACTION })) void _event;
+  expect(transport.dialogHistory()).toHaveLength(1);
+  expect(transport.dialogHistory()[0]).toMatchObject({ role: "assistant", content: "Сохранено" });
+});
+
+test("AgUiTransport: история ограничена AGUI_HISTORY_LIMIT репликами", async () => {
+  const history = Array.from({ length: 100 }, (_v, index) => ({
+    id: `m${index}`,
+    role: "user" as const,
+    content: `реплика ${index}`,
+  }));
+  const fetchImpl = (async () => sseResponse([{ type: "RUN_FINISHED" }])) as unknown as typeof fetch;
+  const transport = new AgUiTransport({
+    endpoint: "http://a.test/agui",
+    headers: {},
+    capabilities: CAPABILITIES,
+    history,
+    fetchImpl,
+  });
+  for await (const _event of transport.send({ kind: "text", text: "последняя" })) void _event;
+  const dialog = transport.dialogHistory();
+  expect(dialog.length).toBe(40);
+  expect(dialog[dialog.length - 1]).toMatchObject({ role: "user", content: "последняя" });
+});
 
 test("AgUiTransport запоминает threadId из RUN_STARTED и отдаёт поверхности", async () => {
   const fetchImpl = (async () =>

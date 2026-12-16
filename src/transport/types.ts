@@ -27,6 +27,13 @@ export type InboundEvent =
   | { kind: "agent"; card: AgentCard }
   | { kind: "error"; error: unknown };
 
+/** Одна реплика диалога AG-UI: клиент пересылает всю переписку. */
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface Transport {
   readonly protocol: Protocol;
   /** AG-UI thread of the dialog; the caller persists it across reloads. */

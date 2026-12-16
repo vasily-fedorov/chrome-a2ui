@@ -3,18 +3,25 @@ import { AppError, toAppError } from "../errors";
 import { connectGuard, resolveTimeouts, type TimeoutOptions } from "./abort";
 import { capabilityMetadata } from "./capabilities";
 import { parseSseStream } from "./sse";
-import type { ActionPayload, InboundEvent, OutgoingInput, Transport } from "./types";
+import type { ActionPayload, ChatMessage, InboundEvent, OutgoingInput, Transport } from "./types";
 
 // Ключ собран из частей намеренно: этот токен не должен встречаться литералом
 // в исходниках репозитория.
 export const AGUI_OPERATIONS_KEY = "a2ui" + "_" + "operations";
 export const A2UI_ACTIVITY_TYPE = "a2ui-surface";
 
+/** Сколько реплик диалога клиент держит и пересылает в messages. */
+export const AGUI_HISTORY_LIMIT = 40;
+
 export interface AgUiOptions {
   endpoint: string;
   headers: Record<string, string>;
   capabilities: RendererCapabilities;
   threadId?: string;
+  /** История диалога, сохранённая с прошлой загрузки страницы. */
+  history?: ChatMessage[];
+  /** Вызывается после завершённого хода с новой историей. */
+  onHistory?: (messages: ChatMessage[]) => void;
   fetchImpl?: typeof fetch;
   timeouts?: TimeoutOptions;
 }
@@ -39,6 +46,7 @@ export function buildAgUiBody(
     capabilities: RendererCapabilities;
     runId?: string;
     messageId?: string;
+    history?: ChatMessage[];
   },
 ): Record<string, unknown> {
   const base = {
@@ -50,9 +58,15 @@ export function buildAgUiBody(
   };
 
   if (input.kind === "text") {
+    const message: ChatMessage = {
+      id: options.messageId ?? crypto.randomUUID(),
+      role: "user",
+      content: input.text,
+    };
+    // AG-UI держит диалог на клиенте: каждый запуск несёт весь thread.
     return {
       ...base,
-      messages: [{ id: options.messageId ?? crypto.randomUUID(), role: "user", content: input.text }],
+      messages: [...(options.history ?? []), message],
       forwardedProps: capabilityMetadata(options.capabilities),
     };
   }
@@ -299,16 +313,78 @@ export function agUiEventToMessages(event: unknown): unknown[] {
   return [];
 }
 
+function pushComponent(list: unknown, target: Map<string, Record<string, unknown>>): void {
+  if (!Array.isArray(list)) return;
+  for (const component of list) {
+    if (isRecord(component) && typeof component.id === "string") {
+      target.set(component.id, component);
+    }
+  }
+}
+
+/**
+ * Текст Text-компонентов из A2UI-операций хода.  Ответ одной поверхностью не
+ * содержит прозы, а assistant-репликой диалога становится то, что видно.
+ */
+export function surfaceTextFromOperations(operations: unknown[]): string {
+  const components = new Map<string, Record<string, unknown>>();
+  for (const op of operations) {
+    if (!isRecord(op)) continue;
+    if (isRecord(op.createSurface)) pushComponent(op.createSurface.components, components);
+    if (isRecord(op.updateComponents)) pushComponent(op.updateComponents.components, components);
+  }
+  const childIds = (component: Record<string, unknown>): string[] => {
+    const ids: string[] = [];
+    if (typeof component.child === "string") ids.push(component.child);
+    const children = component.children;
+    if (Array.isArray(children)) {
+      for (const child of children) if (typeof child === "string") ids.push(child);
+    } else if (isRecord(children) && Array.isArray(children.explicitList)) {
+      for (const child of children.explicitList) if (typeof child === "string") ids.push(child);
+    }
+    return ids;
+  };
+  const referenced = new Set<string>();
+  for (const component of components.values()) {
+    for (const child of childIds(component)) referenced.add(child);
+  }
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  const visit = (id: string): void => {
+    if (seen.has(id) || lines.length >= 200) return;
+    const component = components.get(id);
+    if (!component) return;
+    seen.add(id);
+    if (component.component === "Text") {
+      const text = component.text;
+      if (typeof text === "string" && text.trim()) lines.push(text.trim());
+      else if (isRecord(text) && typeof text.literalString === "string" && text.literalString.trim()) {
+        lines.push(text.literalString.trim());
+      }
+    }
+    for (const child of childIds(component)) visit(child);
+  };
+  for (const id of components.keys()) if (!referenced.has(id)) visit(id);
+  return lines.join("\n");
+}
+
 export class AgUiTransport implements Transport {
   readonly protocol = "ag-ui" as const;
   threadId: string;
   private controller = new AbortController();
   private readonly fetchImpl: typeof fetch;
   private readonly tracker = new AgUiActivityTracker();
+  private history: ChatMessage[];
 
   constructor(private readonly options: AgUiOptions) {
     this.threadId = options.threadId ?? crypto.randomUUID();
+    this.history = [...(options.history ?? [])].slice(-AGUI_HISTORY_LIMIT);
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  /** История диалога, которую клиент шлёт в messages. */
+  dialogHistory(): ChatMessage[] {
+    return this.history;
   }
 
   abort(): void {
@@ -325,7 +401,29 @@ export class AgUiTransport implements Transport {
     const body = buildAgUiBody(input, {
       threadId: this.threadId,
       capabilities: this.options.capabilities,
+      history: this.history,
     });
+    const sent = body.messages as ChatMessage[];
+    const userMessage = input.kind === "text" ? sent[sent.length - 1] : undefined;
+    const answerParts: string[] = [];
+    const turnOperations: unknown[] = [];
+    let committed = false;
+    // Ход записывается в историю только целиком: недописанный ответ
+    // (RUN_ERROR, обрыв) в следующий messages не попадает.
+    const commit = (): void => {
+      if (committed) return;
+      committed = true;
+      const next = [...this.history];
+      if (userMessage) next.push(userMessage);
+      const surfaceText = surfaceTextFromOperations(turnOperations);
+      const content = [answerParts.join(""), surfaceText]
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0)
+        .join("\n");
+      if (content) next.push({ id: crypto.randomUUID(), role: "assistant", content });
+      this.history = next.slice(-AGUI_HISTORY_LIMIT);
+      this.options.onHistory?.(this.history);
+    };
 
     let response: Response;
     const guard = connectGuard(timeouts.connectMs, this.controller.signal);
@@ -386,6 +484,7 @@ export class AgUiTransport implements Transport {
           continue;
         }
         if (evt.type === "RUN_FINISHED") {
+          commit();
           return;
         }
         if (evt.type === "RUN_ERROR") {
@@ -395,6 +494,7 @@ export class AgUiTransport implements Transport {
           continue;
         }
         if (evt.type === "TEXT_MESSAGE_CONTENT" && typeof evt.delta === "string" && evt.delta) {
+          answerParts.push(evt.delta);
           yield { kind: "status", text: evt.delta };
           continue;
         }
@@ -402,7 +502,10 @@ export class AgUiTransport implements Transport {
         if (evt.type === "ACTIVITY_SNAPSHOT" || evt.type === "ACTIVITY_DELTA") {
           try {
             const messages = this.tracker.apply(evt);
-            if (messages.length) yield { kind: "messages", messages };
+            if (messages.length) {
+              turnOperations.push(...messages);
+              yield { kind: "messages", messages };
+            }
           } catch (error) {
             yield { kind: "error", error: toAppError(error) };
           }
@@ -410,7 +513,10 @@ export class AgUiTransport implements Transport {
         }
 
         const messages = agUiEventToMessages(event);
-        if (messages.length) yield { kind: "messages", messages };
+        if (messages.length) {
+          turnOperations.push(...messages);
+          yield { kind: "messages", messages };
+        }
       }
     } catch (error) {
       yield { kind: "error", error: toAppError(error) };

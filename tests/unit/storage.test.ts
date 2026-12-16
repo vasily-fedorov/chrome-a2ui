@@ -2,12 +2,15 @@ import { expect, test } from "bun:test";
 import {
   PROBE_TTL_MS,
   authHeaders,
+  historyKey,
   isFresh,
   originKey,
   probeKey,
   readConfig,
+  readHistory,
   readProbe,
   writeConfig,
+  writeHistory,
   writeProbe,
   type StorageAreaLike,
 } from "../../src/storage";
@@ -69,6 +72,31 @@ test("readConfig: endpoint необязателен, но при наличии 
     updatedAt: 1,
   };
   expect(await readConfig("http://number.test", area)).toBeUndefined();
+});
+
+test("история диалога сохраняется по origin и проверяется", async () => {
+  const area = memoryArea();
+  await writeHistory(
+    "http://hist.test",
+    [
+      { id: "u1", role: "user", content: "привет" },
+      { id: "bad", role: "tool" as unknown as "user", content: "x" },
+      { id: "a1", role: "assistant", content: "ответ" },
+    ],
+    area,
+  );
+  expect(historyKey("http://hist.test")).toBe("a2ui.history.http://hist.test");
+  expect(await readHistory("http://hist.test", area)).toEqual([
+    { id: "u1", role: "user", content: "привет" },
+    { id: "a1", role: "assistant", content: "ответ" },
+  ]);
+  expect(await readHistory("http://other.test", area)).toEqual([]);
+});
+
+test("readHistory: мусор в хранилище не ломает чтение", async () => {
+  const area = memoryArea();
+  area.data[historyKey("http://junk.test")] = "oops";
+  expect(await readHistory("http://junk.test", area)).toEqual([]);
 });
 
 test("readConfig: threadId диалога сохраняется и проверяется", async () => {

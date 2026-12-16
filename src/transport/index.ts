@@ -1,7 +1,7 @@
 import type { RendererCapabilities } from "../a2ui/catalogs";
 import { A2aTransport } from "./a2a";
 import { AgUiTransport } from "./agui";
-import type { Protocol, Transport } from "./types";
+import type { ChatMessage, Protocol, Transport } from "./types";
 
 export interface TransportConfig {
   protocol: Protocol;
@@ -9,6 +9,8 @@ export interface TransportConfig {
   headers: Record<string, string>;
   capabilities: RendererCapabilities;
   threadId?: string;
+  history?: ChatMessage[];
+  onHistory?: (messages: ChatMessage[]) => void;
   fetchImpl?: typeof fetch;
 }
 
@@ -26,6 +28,8 @@ export function createTransport(config: TransportConfig): Transport {
     headers: config.headers,
     capabilities: config.capabilities,
     threadId: config.threadId,
+    history: config.history,
+    onHistory: config.onHistory,
     fetchImpl: config.fetchImpl,
   });
 }

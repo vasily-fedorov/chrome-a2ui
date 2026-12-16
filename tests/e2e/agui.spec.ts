@@ -48,12 +48,16 @@ test("AG-UI без capabilities агент отказывает: ошибка в
   expect(body).toContain("no_capabilities");
 });
 
-test("threadId диалога сохраняется и переживает перезагрузку", async ({ page }) => {
+test("threadId и история диалога переживают перезагрузку", async ({ page }) => {
   const seen: string[] = [];
+  const bodies: { threadId?: string; messages?: { role?: string; content?: string }[] }[] = [];
   await page.route("http://localhost:8789/plain", async (route) => {
     if (route.request().method() === "POST") {
-      const body = route.request().postDataJSON() as { threadId?: string } | null;
+      const body = route.request().postDataJSON() as
+        | { threadId?: string; messages?: { role?: string; content?: string }[] }
+        | null;
       if (typeof body?.threadId === "string") seen.push(body.threadId);
+      if (body) bodies.push(body);
     }
     await route.continue();
   });
@@ -83,10 +87,23 @@ test("threadId диалога сохраняется и переживает п�
   expect(await readThread()).toBe("mock-thread");
   await reloaded.locator('[data-a2ui-input="1"]').fill("ещё раз");
   await reloaded.locator('[data-action="send"]').click();
-  await expect(reloaded.locator('[data-a2ui-surface="main"]')).toBeVisible({ timeout: 20_000 });
+  // Агент теперь видит историю ("…Отправить форму" в прошлом ответе), поэтому
+  // мок отвечает другой поверхностью; ждём любую отрисованную поверхность.
+  await expect(reloaded.locator("[data-a2ui-surface]").first()).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => bodies.length).toBeGreaterThanOrEqual(2);
 
   // второй запрос ушёл с сохранённым threadId, а не с новым случайным
   expect(seen.length).toBeGreaterThanOrEqual(2);
   expect(seen[0]).not.toBe("mock-thread");
   expect(seen[seen.length - 1]).toBe("mock-thread");
+
+  // AG-UI держит диалог на клиенте: после перезагрузки предыдущие реплики
+  // восстановлены из хранилища и ушли в messages перед новой.
+  const last = bodies[bodies.length - 1]!;
+  expect(last.messages).toHaveLength(3);
+  expect(last.messages![0]).toMatchObject({ role: "user", content: "привет" });
+  expect(last.messages![1]!.role).toBe("assistant");
+  expect(last.messages![1]!.content).toContain("Готовлю интерфейс…");
+  expect(last.messages![1]!.content).toContain("Mock A2UI Agent");
+  expect(last.messages![2]).toMatchObject({ role: "user", content: "ещё раз" });
 });
