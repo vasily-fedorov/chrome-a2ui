@@ -365,3 +365,16 @@ test("createTransport выбирает реализацию по протоко�
   expect(a2a.protocol).toBe("a2a");
   expect(agui.protocol).toBe("ag-ui");
 });
+
+test("createTransport передаёт сохранённый threadId в AG-UI транспорт", () => {
+  const fetchImpl = (async () => new Response("")) as unknown as typeof fetch;
+  const agui = createTransport({
+    protocol: "ag-ui",
+    endpoint: "http://x/awp",
+    headers: {},
+    capabilities: CAPABILITIES,
+    threadId: "t-saved",
+    fetchImpl,
+  });
+  expect(agui.threadId).toBe("t-saved");
+});

@@ -71,6 +71,32 @@ test("readConfig: endpoint необязателен, но при наличии 
   expect(await readConfig("http://number.test", area)).toBeUndefined();
 });
 
+test("readConfig: threadId диалога сохраняется и проверяется", async () => {
+  const area = memoryArea();
+  await writeConfig(
+    "http://thread.test",
+    {
+      protocol: "ag-ui",
+      auth: { type: "none" },
+      force: false,
+      endpoint: "http://thread.test/awp",
+      threadId: "t-1",
+      updatedAt: 1,
+    },
+    area,
+  );
+  expect((await readConfig("http://thread.test", area))?.threadId).toBe("t-1");
+
+  area.data[originKey("http://empty-thread.test")] = {
+    protocol: "ag-ui",
+    auth: { type: "none" },
+    force: false,
+    threadId: "",
+    updatedAt: 1,
+  };
+  expect(await readConfig("http://empty-thread.test", area)).toBeUndefined();
+});
+
 test("readConfig возвращает undefined для неизвестного origin", async () => {
   expect(await readConfig("http://none.test", memoryArea())).toBeUndefined();
 });

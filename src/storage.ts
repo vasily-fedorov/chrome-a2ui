@@ -11,6 +11,11 @@ export interface OriginConfig {
   force: boolean;
   agentCardUrl?: string;
   endpoint?: string;
+  /**
+   * AG-UI thread of the dialog, kept per origin so a reload continues the
+   * session the server already holds instead of starting a new one.
+   */
+  threadId?: string;
   updatedAt: number;
 }
 
@@ -58,6 +63,7 @@ export function isOriginConfig(value: unknown): value is OriginConfig {
     isAuthConfig(cfg.auth) &&
     typeof cfg.force === "boolean" &&
     (cfg.endpoint === undefined || typeof cfg.endpoint === "string") &&
+    (cfg.threadId === undefined || (typeof cfg.threadId === "string" && cfg.threadId.length > 0)) &&
     typeof cfg.updatedAt === "number"
   );
 }

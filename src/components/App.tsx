@@ -69,6 +69,7 @@ export function App(props: AppProps): React.ReactElement {
         endpoint: endpointRef.current,
         headers: authHeaders(config?.auth ?? { type: "none" }),
         capabilities: ensureSession().capabilities(),
+        threadId: config?.threadId,
         fetchImpl: props.fetchImpl,
       });
     }
@@ -97,6 +98,31 @@ export function App(props: AppProps): React.ReactElement {
     }
   };
 
+  const persist = (next: OriginConfig): void => {
+    setConfig(next);
+    void writeConfig(origin, next).catch(() => undefined);
+  };
+
+  const persistPatch = (patch: Partial<OriginConfig>): void => {
+    const base: OriginConfig = config ?? {
+      protocol: state.protocol,
+      auth: { type: "none" },
+      force: false,
+      updatedAt: Date.now(),
+    };
+    persist({ ...base, ...patch, updatedAt: Date.now() });
+  };
+
+  /**
+   * Keep the AG-UI thread of the dialog.  A reload otherwise generates a new
+   * thread id and the next message starts a session with no history, while the
+   * server still holds the previous one under the old id.
+   */
+  const rememberThreadId = (threadId: string | undefined): void => {
+    if (!threadId || threadId.length === 0 || threadId === config?.threadId) return;
+    persistPatch({ threadId });
+  };
+
   const send = async (input: OutgoingInput): Promise<void> => {
     lastInput.current = input;
     const session = ensureSession();
@@ -113,24 +139,20 @@ export function App(props: AppProps): React.ReactElement {
     } finally {
       dispatch({ type: "setStreaming", value: false });
       syncSurfaces(session);
+      rememberThreadId(transport.threadId);
     }
-  };
-
-  const persist = (next: OriginConfig): void => {
-    setConfig(next);
-    void writeConfig(origin, next).catch(() => undefined);
   };
 
   const saveAuth = (auth: AuthConfig, nextEndpoint?: string): void => {
     const savedEndpoint = nextEndpoint?.trim() || undefined;
+    const endpointChanged = savedEndpoint !== config?.endpoint;
     endpointRef.current = savedEndpoint ?? props.endpoint;
-    persist({
-      protocol: state.protocol,
+    persistPatch({
       auth,
       force: true,
-      agentCardUrl: config?.agentCardUrl,
       endpoint: savedEndpoint,
-      updatedAt: Date.now(),
+      // Another endpoint is another agent: its dialog starts a new thread.
+      ...(endpointChanged ? { threadId: undefined } : {}),
     });
     transportRef.current = undefined;
     dispatch({ type: "closeAuth" });
@@ -142,14 +164,7 @@ export function App(props: AppProps): React.ReactElement {
     dispatch({ type: "setProtocol", protocol });
     transportRef.current?.abort();
     transportRef.current = undefined;
-    persist({
-      protocol,
-      auth: config?.auth ?? { type: "none" },
-      force: true,
-      agentCardUrl: config?.agentCardUrl,
-      endpoint: config?.endpoint,
-      updatedAt: Date.now(),
-    });
+    persistPatch({ protocol, force: true });
   };
 
   const reset = (): void => {
@@ -160,6 +175,8 @@ export function App(props: AppProps): React.ReactElement {
     setSurfaces([]);
     dispatch({ type: "setSurfaces", surfaceIds: [] });
     dispatch({ type: "clearError" });
+    // "Сброс" starts a new dialog: the next message opens a fresh thread.
+    if (config?.threadId !== undefined) persistPatch({ threadId: undefined });
   };
 
   React.useEffect(() => () => sessionRef.current?.dispose(), []);

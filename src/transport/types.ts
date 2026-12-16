@@ -29,6 +29,8 @@ export type InboundEvent =
 
 export interface Transport {
   readonly protocol: Protocol;
+  /** AG-UI thread of the dialog; the caller persists it across reloads. */
+  readonly threadId?: string;
   send(input: OutgoingInput): AsyncGenerator<InboundEvent>;
   abort(): void;
 }

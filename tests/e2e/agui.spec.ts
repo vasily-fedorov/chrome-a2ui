@@ -47,3 +47,46 @@ test("AG-UI без capabilities агент отказывает: ошибка в
   const body = await response.text();
   expect(body).toContain("no_capabilities");
 });
+
+test("threadId диалога сохраняется и переживает перезагрузку", async ({ page }) => {
+  const seen: string[] = [];
+  await page.route("http://localhost:8789/plain", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as { threadId?: string } | null;
+      if (typeof body?.threadId === "string") seen.push(body.threadId);
+    }
+    await route.continue();
+  });
+
+  await page.goto("http://localhost:8789/plain");
+  await forceMount(page);
+  const app = appFrame(page);
+  await expect(app.locator('[data-a2ui-input="1"]')).toBeVisible();
+  await app.locator('[data-a2ui-input="1"]').fill("привет");
+  await app.locator('[data-action="send"]').click();
+  await expect(app.locator('[data-a2ui-surface="main"]')).toBeVisible({ timeout: 20_000 });
+
+  const worker = page.context().serviceWorkers()[0] ?? (await page.context().waitForEvent("serviceworker"));
+  const readThread = async (): Promise<string | undefined> => {
+    const all = (await worker.evaluate(async () => chrome.storage.local.get(null))) as Record<
+      string,
+      { threadId?: string }
+    >;
+    return all["a2ui.origin.http://localhost:8789"]?.threadId;
+  };
+  // RUN_STARTED мока отдаёт threadId "mock-thread"; приложение его запоминает
+  await expect.poll(readThread).toBe("mock-thread");
+
+  await page.reload();
+  const reloaded = appFrame(page);
+  await expect(reloaded.locator('[data-a2ui-input="1"]')).toBeVisible();
+  expect(await readThread()).toBe("mock-thread");
+  await reloaded.locator('[data-a2ui-input="1"]').fill("ещё раз");
+  await reloaded.locator('[data-action="send"]').click();
+  await expect(reloaded.locator('[data-a2ui-surface="main"]')).toBeVisible({ timeout: 20_000 });
+
+  // второй запрос ушёл с сохранённым threadId, а не с новым случайным
+  expect(seen.length).toBeGreaterThanOrEqual(2);
+  expect(seen[0]).not.toBe("mock-thread");
+  expect(seen[seen.length - 1]).toBe("mock-thread");
+});
